@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PageHeader, Panel, Segmented, Toggle } from '../../ui/kit'
 import { useSettings, PIECE_SETS, SOUND_SETS, LANGS, LANG_NAMES, type BoardTheme } from '../../settings'
 import { play, preloadSounds } from '../../chess/sounds'
 import { REPO_URL } from '../../ui/links'
+import { listOllamaModels } from '../../coaching/ollama'
 
 const KNIGHTS = import.meta.glob('../../assets/pieces/*/wN.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 const KINGS = import.meta.glob('../../assets/pieces/*/bK.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
@@ -19,11 +21,120 @@ const BOARDS: { id: BoardTheme; light: string; dark: string }[] = [
 export default function SettingsPage() {
   const { t } = useTranslation()
   const s = useSettings()
+  const [ollamaModels, setOllamaModels] = useState<{ name: string }[]>([])
+  const [ollamaStatus, setOllamaStatus] = useState('')
   return (
     <div className="mx-auto max-w-2xl pb-8">
       <PageHeader title={t('settings.title')} />
       <div className="grid gap-4 px-4 lg:px-6">
         <Panel className="grid gap-4 p-4">
+          <label>
+            <span className="mb-1 block text-[13px] font-bold">{t('settings.trainingSession')}</span>
+            <select
+              className="field"
+              value={s.trainingSessionMinutes}
+              onChange={(event) => s.set({ trainingSessionMinutes: event.target.value as 15 | 30 | 60 | 'custom' })}
+            >
+              <option value="15">15 {t('settings.minutes')}</option>
+              <option value="30">30 {t('settings.minutes')}</option>
+              <option value="60">60 {t('settings.minutes')}</option>
+              <option value="custom">{t('settings.sessionCustom')}</option>
+            </select>
+          </label>
+          {s.trainingSessionMinutes === 'custom' && (
+            <label>
+              <span className="mb-1 block text-[13px] font-bold">{t('settings.customMinutes')}</span>
+              <input
+                type="number"
+                min="15"
+                max="180"
+                className="field"
+                value={s.customTrainingMinutes}
+                onChange={(event) => s.set({ customTrainingMinutes: Math.max(15, Math.min(180, Number(event.target.value) || 15)) })}
+              />
+            </label>
+          )}
+        </Panel>
+        <Panel className="grid gap-4 p-4">
+          <Toggle
+            checked={s.ollamaEnabled}
+            onChange={(value) => s.set({ ollamaEnabled: value })}
+            label={t('settings.ollamaEnabled')}
+            hint={t('settings.ollamaHint')}
+          />
+          {s.ollamaEnabled && (
+            <>
+              <label>
+                <span className="mb-1 block text-[13px] font-bold">{t('settings.ollamaUrl')}</span>
+                <input
+                  type="url"
+                  className="field"
+                  value={s.ollamaUrl}
+                  onChange={(event) => s.set({ ollamaUrl: event.target.value })}
+                />
+              </label>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="min-w-[240px] flex-1">
+                  <span className="mb-1 block text-[13px] font-bold">{t('settings.ollamaModel')}</span>
+                  <select
+                    className="field"
+                    value={s.ollamaModel}
+                    onChange={(event) => s.set({ ollamaModel: event.target.value })}
+                  >
+                    <option value="">—</option>
+                    {ollamaModels.map((model) => <option key={model.name} value={model.name}>{model.name}</option>)}
+                  </select>
+                </label>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    setOllamaStatus(t('settings.ollamaDiscovering'))
+                    try {
+                      const models = await listOllamaModels(s.ollamaUrl)
+                      setOllamaModels(models)
+                      if (!s.ollamaModel && models[0]) s.set({ ollamaModel: models[0].name })
+                      setOllamaStatus(t('settings.ollamaFound', { count: models.length }))
+                    } catch {
+                      setOllamaModels([])
+                      setOllamaStatus(t('settings.ollamaUnavailable'))
+                    }
+                  }}
+                >
+                  {t('settings.ollamaDiscover')}
+                </button>
+              </div>
+              {ollamaStatus && <p className="text-[13px] text-fg-3" role="status">{ollamaStatus}</p>}
+              <label>
+                <span className="mb-1 block text-[13px] font-bold">{t('settings.coachingDifficulty')}</span>
+                <select
+                  className="field"
+                  value={s.coachingDifficulty}
+                  onChange={(event) => s.set({ coachingDifficulty: event.target.value as 'beginner' | 'club' | 'advanced' })}
+                >
+                  <option value="beginner">{t('settings.difficultyBeginner')}</option>
+                  <option value="club">{t('settings.difficultyClub')}</option>
+                  <option value="advanced">{t('settings.difficultyAdvanced')}</option>
+                </select>
+              </label>
+            </>
+          )}
+        </Panel>
+
+        <Panel className="grid gap-4 p-4">
+          <div>
+            <label htmlFor="engine-profile" className="font-semibold">{t('settings.engineProfile')}</label>
+            <select
+              id="engine-profile"
+              className="field mt-2"
+              value={s.engineProfile}
+              onChange={(e) => s.set({ engineProfile: e.target.value as 'fast' | 'standard' | 'deep' | 'custom' })}
+            >
+              <option value="fast">{t('settings.profileFast')}</option>
+              <option value="standard">{t('settings.profileStandard')}</option>
+              <option value="deep">{t('settings.profileDeep')}</option>
+              <option value="custom">{t('settings.profileCustom')}</option>
+            </select>
+          </div>
           <div>
             <div className="mb-1.5 text-[13px] font-bold text-fg-3">{t('settings.language')}</div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -149,6 +260,47 @@ export default function SettingsPage() {
             />
             <p className="text-[13px] text-fg-3">{t('settings.reviewDepthHelp')}</p>
           </div>
+          {s.engineProfile === 'custom' && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label>
+                <span className="mb-1 block text-[13px] font-semibold">{t('settings.reviewMovetime')}</span>
+                <input
+                  type="number"
+                  min="100"
+                  max="10000"
+                  step="100"
+                  className="field"
+                  value={s.reviewMovetime}
+                  onChange={(e) => s.set({ reviewMovetime: Math.max(100, Math.min(10000, Number(e.target.value) || 100)) })}
+                />
+              </label>
+              <label>
+                <span className="mb-1 block text-[13px] font-semibold">{t('settings.reviewMultipv')}</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="5"
+                  className="field"
+                  value={s.reviewMultipv}
+                  onChange={(e) => s.set({ reviewMultipv: Math.max(1, Math.min(5, Number(e.target.value) || 1)) })}
+                />
+              </label>
+              <label>
+                <span className="mb-1 block text-[13px] font-semibold">{t('settings.engineHashMb')}</span>
+                <select
+                  className="field"
+                  value={s.engineHashMb}
+                  onChange={(e) => s.set({ engineHashMb: Number(e.target.value) })}
+                >
+                  <option value="16">16 MB</option>
+                  <option value="32">32 MB</option>
+                  <option value="64">64 MB</option>
+                  <option value="128">128 MB</option>
+                  <option value="256">256 MB</option>
+                </select>
+              </label>
+            </div>
+          )}
           <div>
             <label htmlFor="lichess-token" className="font-semibold">
               {t('settings.lichessToken')}

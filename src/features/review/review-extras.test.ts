@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { Chess } from 'chess.js'
 import { explainMove, explanationTheme, type Explanation } from './explain'
 import { THEMES } from '../puzzles/puzzlesData'
-import { annotatedPgn } from './pgnExport'
+import { annotatedPgn, annotatedVariationsPgn } from './pgnExport'
 import { moveNumberLabel } from './moveNumber'
 import { playLine } from './line'
 import type { MoveReview } from './classify'
 import type { GameRow } from '../../db/db'
+import { parseGame } from './analyze'
 
 const mv = (over: Partial<MoveReview>): MoveReview => ({
   ply: 1, san: 'x', uci: 'a2a3', color: 'w', quality: 'blunder', loss: 40, accuracy: 10, bestUci: null, bestSan: null, scoreAfter: { cp: 0 }, ...over,
@@ -86,6 +87,130 @@ describe('explainMove', () => {
   })
   it('stays quiet for good moves', () => {
     expect(explainMove(mv({ quality: 'best' }), '4k3/8/8/8/8/8/P7/4K3 w - - 0 1')).toBeNull()
+  })
+  it('can explain a grounded isolated-pawn position', () => {
+    const fen = '4k3/8/8/8/8/P7/8/4K3 w - - 0 1'
+    expect(explainMove(mv({ uci: 'a3a4', quality: 'mistake', scoreAfter: { cp: -150 } }), fen)).toEqual({
+      key: 'isolatedPawn',
+      square: 'a3',
+      color: 'w',
+    })
+  })
+})
+
+describe('representative PGN parsing', () => {
+  it('parses the Opera Game and preserves every position', () => {
+    const pgn = `[Event "Opera Game"]
+[White "Paul Morphy"]
+[Black "Duke of Brunswick and Count Isouard"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5
+6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5
+11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6
+15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`
+
+    const parsed = parseGame(pgn)
+    expect(parsed.moves).toHaveLength(33)
+    expect(parsed.fens).toHaveLength(34)
+    expect(parsed.moves.at(-1)?.san).toBe('Rd8#')
+    expect(parsed.headers.Result).toBe('1-0')
+  })
+})
+
+describe('annotated variation export', () => {
+  it('keeps the original PGN and adds named alternative lines', () => {
+    const game = {
+      id: 'g1',
+      updatedAt: 1,
+      source: 'pgn',
+      pgn: '1. e4 e5 2. Nf3 Nc6 *',
+      white: 'White',
+      black: 'Black',
+      result: '*',
+      date: 1,
+      review: { depth: 14, accuracy: { white: 80, black: 80 }, moves: [], curve: [] },
+    } as unknown as GameRow
+    const tree = {
+      nodes: [
+        { id: 'main', name: 'Main line', parentId: null, branchAtPly: 0, startFen: '', moves: [] },
+        {
+          id: 'v1',
+          name: 'Knight sacrifice',
+          parentId: 'main',
+          branchAtPly: 2,
+          startFen: 'start',
+          moves: [{ uci: 'g1f3', san: 'Nf3', fenBefore: 'start', fenAfter: 'after', provisional: false }],
+        },
+      ],
+      activeNodeId: 'v1',
+      cursor: { main: 0, v1: 1 },
+    }
+    const exported = annotatedVariationsPgn(game, tree, (q) => q)
+    expect(exported).toContain('1. e4 e5')
+    expect(exported).toContain('Knight sacrifice')
+    expect(exported).toContain('Nf3')
+    expect(new Chess().loadPgn(exported)).toBeUndefined()
+  })
+
+  it('exports nested variations and preserves mainline quality annotations', () => {
+    const p = parseGame('1. e4 e5 2. Nf3 Nc6 *')
+    const game = {
+      id: 'g2',
+      updatedAt: 1,
+      source: 'chesscom',
+      pgn: '1. e4 e5 2. Nf3 Nc6 *',
+      white: 'White',
+      black: 'Black',
+      result: '*',
+      date: 1,
+      review: {
+        depth: 14,
+        accuracy: { white: 90, black: 85 },
+        curve: [52, 52, 52, 53, 52],
+        moves: [
+          mv({ ply: 1, san: 'e4', uci: 'e2e4', quality: 'book', scoreAfter: { cp: 20 } }),
+          mv({ ply: 2, san: 'e5', uci: 'e7e5', color: 'b', quality: 'book', scoreAfter: { cp: 20 } }),
+          mv({ ply: 3, san: 'Nf3', uci: 'g1f3', quality: 'best', scoreAfter: { cp: 25 } }),
+          mv({ ply: 4, san: 'Nc6', uci: 'b8c6', color: 'b', quality: 'best', scoreAfter: { cp: 20 } }),
+        ],
+      },
+    } as unknown as GameRow
+    const tree = {
+      nodes: [
+        { id: 'main', name: 'Main line', parentId: null, branchAtPly: 0, startFen: '', moves: [] },
+        {
+          id: 'v1',
+          name: 'Sicilian',
+          parentId: 'main',
+          branchAtPly: 1,
+          startFen: p.fens[1],
+          moves: [
+            { uci: 'c7c5', san: 'c5', fenBefore: p.fens[1], fenAfter: 'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', quality: 'good' as const, scoreAfter: { cp: 30 }, provisional: false },
+          ],
+        },
+        {
+          id: 'v2',
+          name: 'Closed',
+          parentId: 'v1',
+          branchAtPly: 2,
+          startFen: 'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+          moves: [
+            { uci: 'b1c3', san: 'Nc3', fenBefore: 'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', fenAfter: 'rnbqkbnr/pp1ppppp/8/2p5/4P3/2N5/PPPP1PPP/R1BQKBNR b KQkq - 1 2', quality: 'excellent' as const, scoreAfter: { cp: 15 }, provisional: false },
+          ],
+        },
+      ],
+      activeNodeId: 'v2',
+      cursor: { main: 1, v1: 1, v2: 1 },
+    }
+    const exported = annotatedVariationsPgn(game, tree, (q) => q)
+    expect(exported).toContain('Sicilian')
+    expect(exported).toContain('Closed')
+    expect(exported).toContain('1... c5')
+    expect(exported).toContain('2. Nc3')
+    const check = new Chess()
+    check.loadPgn(exported)
+    expect(check.history()).toEqual(['e4', 'e5', 'Nf3', 'Nc6'])
   })
 })
 

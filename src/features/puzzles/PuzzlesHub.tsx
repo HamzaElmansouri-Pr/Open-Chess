@@ -5,7 +5,7 @@ import { Timer, Infinity as InfinityIcon, CaretRight, CheckCircle, XCircle, Fire
 import { AppIcon } from '../../ui/AppIcon'
 import { PageHeader, Panel, SkeletonText } from '../../ui/kit'
 import { db, kvGet } from '../../db/db'
-import { getPuzzleRating, THEMES } from './puzzlesData'
+import { getPuzzleRating, prioritizeThemes, THEMES } from './puzzlesData'
 import { useSettings } from '../../settings'
 
 export default function PuzzlesHub() {
@@ -32,6 +32,13 @@ export default function PuzzlesHub() {
   )
   const streak = recent ? recent.findIndex((a) => !a.solved) : 0
   const run = streak === -1 ? (recent?.length ?? 0) : streak
+  const weaknessThemes = useLiveQuery(async () => {
+    const games = await db.games.filter((g) => !g.deleted && !!g.review && !!g.userColor).toArray()
+    return prioritizeThemes(
+      games.flatMap((g) => g.review?.moves.filter((m) => m.quality === 'mistake' || m.quality === 'blunder' || m.quality === 'miss').map((m) => m.evidence?.precedence === 'opportunity' ? 'fork' : 'middlegame') ?? []),
+      THEMES,
+    )
+  }, [])
 
   return (
     <div className="mx-auto max-w-4xl pb-8">
@@ -124,7 +131,7 @@ export default function PuzzlesHub() {
         <Panel className="p-5">
           <h2 className="mb-3 text-[18px] font-extrabold">{t('puzzles.themes')}</h2>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {THEMES.map((th) => (
+            {(weaknessThemes ?? THEMES).map((th) => (
               <Link
                 key={th}
                 to={`/puzzles/rated?theme=${th}`}

@@ -13,7 +13,8 @@ import { exportBackup, importBackup, signInWithEmail, signInWithGoogle, signOut,
 import { saveTextFile } from '../../ui/files'
 import { fmtDecimal, localDay } from '../../i18n/format'
 import { PieceIcon } from '../../board/QualityIcon'
-import { gameOutcome, gameSpeed, SPEEDS, type Outcome } from './gameFilter'
+import { gameOutcome, gameSpeed, SPEEDS, type Outcome, type Speed } from './gameFilter'
+import { reviewErrorCounts } from './analytics'
 
 type Wdl = Record<Outcome, number>
 const wdl = (): Wdl => ({ win: 0, draw: 0, loss: 0 })
@@ -21,6 +22,9 @@ const wdl = (): Wdl => ({ win: 0, draw: 0, loss: 0 })
 export default function Profile() {
   const { t } = useTranslation()
   const lang = useSettings((s) => s.lang)
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [speedFilter, setSpeedFilter] = useState<'all' | Speed>('all')
   const data = useLiveQuery(async () => {
     // rows are streamed with each() and reduced to a few numbers, so the PGNs and
     // reviews of every game are never held in memory at once
@@ -35,6 +39,13 @@ export default function Profile() {
     let gamesPlayed = 0
     let accSum = 0
     let accN = 0
+    let analyzedGames = 0
+    let cpLossSum = 0
+    let cpLossN = 0
+    let blunders = 0
+    let mistakes = 0
+    let missed = 0
+    const phases = { opening: { sum: 0, n: 0 }, middlegame: { sum: 0, n: 0 }, endgame: { sum: 0, n: 0 } }
     const botResults = new Map<string, { w: number; d: number; l: number }>()
     // the user's results overall, by colour and by speed
     const results = { all: wdl(), w: wdl(), b: wdl(), ...Object.fromEntries(SPEEDS.map((sp) => [sp, wdl()])) } as Record<string, Wdl>
@@ -42,6 +53,12 @@ export default function Profile() {
     const byOpening = new Map<string, { n: number; points: number; accSum: number; accN: number; color: 'w' | 'b' }>()
     const gamesDone = db.games.each((g) => {
       if (g.deleted) return
+      const dateFromTime = dateFrom ? Date.parse(`${dateFrom}T00:00:00`) : null
+      const dateToTime = dateTo ? Date.parse(`${dateTo}T23:59:59.999`) : null
+      if (dateFromTime !== null && g.date < dateFromTime) return
+      if (dateToTime !== null && g.date > dateToTime) return
+      const gameSpeedValue = gameSpeed(g.timeControl)
+      if (speedFilter !== 'all' && gameSpeedValue !== speedFilter) return
       const uc = g.userColor
       // imported games of other players have no side and are not the user's; two-player games on this device are
       if (uc || g.source === 'local') gamesPlayed++
@@ -50,6 +67,25 @@ export default function Profile() {
       if (acc !== null) {
         accSum += acc
         accN++
+        analyzedGames++
+      }
+      if (g.review) {
+        const counts = reviewErrorCounts(g, uc)
+        cpLossSum += counts.winLossSum
+        cpLossN += counts.moveCount
+        blunders += counts.blunders
+        mistakes += counts.mistakes
+        missed += counts.missed
+        if (g.review.phaseAccuracy) {
+          for (const phase of ['opening', 'middlegame', 'endgame'] as const) {
+            const value = g.review.phaseAccuracy[phase]
+            const accuracy = uc === 'w' ? value.white : value.black
+            if (value.moves > 0) {
+              phases[phase].sum += accuracy
+              phases[phase].n++
+            }
+          }
+        }
       }
       const outcome = gameOutcome(g)
       if (!outcome) return
@@ -88,6 +124,19 @@ export default function Profile() {
       solved: solvedIds.size,
       gamesPlayed,
       avgAcc: accN ? accSum / accN : null,
+      analyzedGames,
+      avgWinLoss: cpLossN ? cpLossSum / cpLossN : null,
+      blunders,
+      mistakes,
+      missed,
+      blundersPerGame: analyzedGames ? blunders / analyzedGames : null,
+      mistakesPerGame: analyzedGames ? mistakes / analyzedGames : null,
+      phaseAccuracy: Object.fromEntries(
+        (['opening', 'middlegame', 'endgame'] as const).map((phase) => [
+          phase,
+          phases[phase].n ? phases[phase].sum / phases[phase].n : null,
+        ]),
+      ) as Record<'opening' | 'middlegame' | 'endgame', number | null>,
       // the Puzzle Streak record shares the rushBest row but isn't a Rush score
       rushBest: Math.max(0, ...Object.entries(rush).flatMap(([k, v]) => (k === 'streak' ? [] : [v]))),
       history,
@@ -95,12 +144,29 @@ export default function Profile() {
       openings,
       results,
     }
-  }, [])
+  }, [dateFrom, dateTo, speedFilter])
 
   return (
     <div className="mx-auto max-w-4xl pb-8">
       <PageHeader title={t('profile.title')} />
       <div className="grid gap-4 px-4 lg:px-6">
+        <Panel className="grid gap-3 p-4 sm:grid-cols-3">
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('profile.dateFrom')}</span>
+            <input type="date" className="field" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+          </label>
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('profile.dateTo')}</span>
+            <input type="date" className="field" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          </label>
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('profile.timeControl')}</span>
+            <select className="field" value={speedFilter} onChange={(e) => setSpeedFilter(e.target.value as 'all' | Speed)}>
+              <option value="all">{t('games.anySpeed')}</option>
+              {SPEEDS.map((speed) => <option key={speed} value={speed}>{t(`games.${speed}`)}</option>)}
+            </select>
+          </label>
+        </Panel>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <Stat label={t('profile.puzzleRating')} value={data?.rating} />
           <Stat label={t('profile.puzzlesSolved')} value={data?.solved} />
@@ -108,6 +174,28 @@ export default function Profile() {
           <Stat label={t('profile.avgAccuracy')} value={data?.avgAcc != null ? `${fmtDecimal(data.avgAcc)}%` : '-'} />
           <Stat label={t('profile.rushBest')} value={data?.rushBest} />
         </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <Stat label={t('profile.analyzedGames')} value={data?.analyzedGames} />
+          <Stat label={t('profile.avgWinLoss')} value={data?.avgWinLoss != null ? `${fmtDecimal(data.avgWinLoss)}%` : '-'} />
+          <Stat label={t('profile.blundersPerGame')} value={data?.blundersPerGame != null ? fmtDecimal(data.blundersPerGame) : '-'} />
+          <Stat label={t('profile.mistakesPerGame')} value={data?.mistakesPerGame != null ? fmtDecimal(data.mistakesPerGame) : '-'} />
+          <Stat label={t('profile.missed')} value={data?.missed} />
+        </div>
+        {data && (
+          <Panel className="p-4">
+            <h2 className="mb-3 font-extrabold">{t('profile.phaseAccuracy')}</h2>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {(['opening', 'middlegame', 'endgame'] as const).map((phase) => (
+                <div key={phase} className="rounded-md bg-panel-2 p-3">
+                  <div className="text-[13px] font-bold text-fg-3">{t(`themes.${phase}`)}</div>
+                  <div className="tabular mt-1 text-[22px] font-extrabold">
+                    {data.phaseAccuracy[phase] !== null ? `${fmtDecimal(data.phaseAccuracy[phase]!)}%` : '–'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        )}
 
         <Panel className="p-4">
           <h2 className="mb-3 font-extrabold">{t('profile.ratingHistory')}</h2>

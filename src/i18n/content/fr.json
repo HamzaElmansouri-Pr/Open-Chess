@@ -79,6 +79,16 @@
       "title": "La défense Philidor",
       "intro": "Avec tour contre tour et pion, la défense Philidor tient la nulle. Tant que le pion n’a pas atteint votre troisième rangée, votre tour y reste et empêche le roi d’avancer. Quand le pion avance, le roi adverse n’a plus d’abri : votre tour part au fond et donne des échecs par derrière.",
       "steps": ["Vous jouez les Noirs. Placez la tour sur votre troisième rangée (la sixième) pour que le roi blanc ne puisse pas avancer.", "Le pion a avancé. Mettez maintenant la tour sur la première rangée : de là, vous donnerez des échecs par derrière et le roi blanc n’aura aucun abri."]
+    },
+    "bishop-endgame": {
+      "title": "Finales de fous",
+      "intro": "Les fous contrôlent de longues diagonales. Gardez votre roi actif, évitez les pions faibles et distinguez les finales avec des fous de même couleur.",
+      "steps": ["Gardez le roi actif et convertissez l’avantage sans laisser le roi noir s’échapper."]
+    },
+    "knight-endgame": {
+      "title": "Finales de cavaliers",
+      "intro": "Les cavaliers sont plus lents sur le plateau et forts dans les positions fermées. L’activité et un pion passé soutenu comptent plus que poursuivre le roi.",
+      "steps": ["Soutenez le pion passé avec le roi et le cavalier avant de l’avancer."]
     }
   },
   "bots": {

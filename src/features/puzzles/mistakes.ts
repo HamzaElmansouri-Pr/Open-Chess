@@ -5,6 +5,7 @@ import type { Puzzle } from './puzzlesData'
 import { Chess } from 'chess.js'
 import { sharedEngine, type Score } from '../../engine/engine'
 import { playUci } from '../../chess/util'
+import { explainPly, explanationTheme } from '../review/explain'
 
 export interface MistakePuzzle extends Puzzle {
   gameId: string
@@ -12,6 +13,8 @@ export interface MistakePuzzle extends Puzzle {
   san: string
   quality: Quality
   opponent: string
+  hint: string
+  explanation: string
 }
 
 const BAD: Quality[] = ['blunder', 'miss', 'mistake']
@@ -32,17 +35,28 @@ export function mistakesFromGame(game: GameRow): MistakePuzzle[] {
   const out: MistakePuzzle[] = []
   for (const m of review.moves) {
     if (m.color !== game.userColor || !BAD.includes(m.quality) || !m.bestUci || m.ply < 2) continue
+    if (m.evidence?.mateBefore !== null && m.evidence?.mateBefore !== undefined && m.evidence.mateBefore <= 0) continue
+    const fenBefore = parsed.fens[m.ply - 1]
+    if (!playUci(new Chess(fenBefore), m.bestUci)) continue
+    if (!puzzleUnique(fenBefore)) continue
+    const why = explainPly(review, parsed.fens, m.ply)
+    const theme = why ? explanationTheme(why) : 'middlegame'
+    const bestSan = m.bestSan ?? m.bestUci
     // puzzles start one move earlier: the opponent's move is the setup, as in the Lichess set
     out.push({
       id: `m:${game.id}:${m.ply}`,
       fen: parsed.fens[m.ply - 2],
       moves: [parsed.moves[m.ply - 2].uci, m.bestUci],
-      rating: 0,
-      themes: [],
+      rating: Math.max(800, Math.min(2400, 1000 + Math.round(m.loss * 25))),
+      themes: [theme],
       gameId: game.id,
       san: m.san,
       quality: m.quality,
       opponent: game.userColor === 'w' ? game.black : game.white,
+      hint: `Look for ${bestSan} or an engine-supported alternative.`,
+      explanation: why
+        ? `The original move was ${m.san}; ${bestSan} is the verified engine move for this position.`
+        : `The original move was ${m.san}; ${bestSan} avoids the recorded quality loss.`,
     })
   }
   return out
@@ -105,4 +119,14 @@ export async function isGoodAlternative(fen: string, uci: string, bestUci: strin
   if (alt >= ALT_WINNING) return true
   const best = await scoreAfter(fen, bestUci, color)
   return best !== null && goodEnough(best, alt)
+}
+
+/** Reject terminal/one-move-only positions as personal tactical puzzles. */
+export function puzzleUnique(fen: string): boolean {
+  try {
+    const chess = new Chess(fen)
+    return !chess.isCheckmate() && !chess.isStalemate() && chess.moves().length >= 2
+  } catch {
+    return false
+  }
 }

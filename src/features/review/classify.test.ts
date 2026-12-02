@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { terminalScore, winPercent, moveAccuracy, gameAccuracy, isSacrifice, classifyMoves, estimateRating, repetitionDraws, retryAccepted, scoreFromWin, type PositionEval } from './classify'
+import { terminalScore, winPercent, moveAccuracy, gameAccuracy, isSacrifice, classifyMoves, estimateRating, repetitionDraws, retryAccepted, scoreFromWin, positionPhase, phaseAccuracy, previousKeyMomentPly, nextKeyMomentPly, type PositionEval, type MoveReview } from './classify'
 import { parseInfo } from '../../engine/engine'
 
 describe('winPercent', () => {
@@ -43,6 +43,58 @@ describe('accuracy', () => {
   })
   it('rating estimate grows with accuracy', () => {
     expect(estimateRating(90)).toBeGreaterThan(estimateRating(70))
+  })
+})
+
+describe('classification evidence and phases', () => {
+  it('finds previous and next key moments without crossing the current ply', () => {
+    const moves = [
+      { ply: 3, quality: 'good' },
+      { ply: 8, quality: 'mistake' },
+      { ply: 15, quality: 'great' },
+      { ply: 22, quality: 'blunder' },
+    ] as MoveReview[]
+    expect(previousKeyMomentPly(moves, 16)).toBe(15)
+    expect(nextKeyMomentPly(moves, 16)).toBe(22)
+    expect(previousKeyMomentPly(moves, 1)).toBeNull()
+    expect(nextKeyMomentPly(moves, 22)).toBeNull()
+  })
+  it('records the engine evidence and precedence with every move', () => {
+    const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+    const after = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
+    const result = classifyMoves(
+      [
+        { fen: start, score: { cp: 30 }, lines: [{ multipv: 1, depth: 18, score: { cp: 30 }, pv: ['e2e4'] }] },
+        { fen: after, score: { cp: 30 }, lines: [] },
+      ],
+      [{ san: 'e4', uci: 'e2e4' }],
+      () => false,
+    )[0]
+    expect(result.evidence).toMatchObject({
+      bestUci: 'e2e4',
+      forced: false,
+      sacrifice: false,
+      precedence: 'engine-best',
+      provisional: false,
+    })
+  })
+  it('classifies opening, middlegame and endgame positions deterministically', () => {
+    expect(positionPhase('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', 0)).toBe('opening')
+    expect(positionPhase('r1bq1rk1/ppp2ppp/2n2n2/8/8/2N5/PPP2PPP/R1BQ1RK1 w - - 0 10', 12)).toBe('middlegame')
+    expect(positionPhase('8/8/8/3k4/8/5K2/8/8 w - - 0 50', 60)).toBe('endgame')
+  })
+  it('returns white, black and sample counts for each phase', () => {
+    const fens = [
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+      '8/8/8/3k4/8/5K2/8/8 b - - 0 50',
+      '8/8/8/3k4/8/5K2/8/8 w - - 0 51',
+    ]
+    const result = phaseAccuracy([52, 50, 50, 50], fens)
+    expect(result.opening.moves).toBe(2)
+    expect(result.endgame.moves).toBe(1)
+    expect(result.opening.whiteMoves).toBe(1)
+    expect(result.endgame.whiteMoves).toBe(1)
   })
 })
 

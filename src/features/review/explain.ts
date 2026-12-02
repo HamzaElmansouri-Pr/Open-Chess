@@ -3,7 +3,7 @@ import type { Score } from '../../engine/engine'
 import type { GameRow } from '../../db/db'
 import type { THEMES } from '../puzzles/puzzlesData'
 import { playUci } from '../../chess/util'
-import { backRankMate, forkAfter, pinAfter, trappedAfter, tradeIntoEndgame, type Target } from '../../chess/tactics'
+import { backRankMate, forkAfter, pinAfter, positionalFeatures, trappedAfter, tradeIntoEndgame, type Target } from '../../chess/tactics'
 import { isSacrifice, scoreFromWin, winPercent, type MoveReview } from './classify'
 
 export type Explanation =
@@ -15,6 +15,10 @@ export type Explanation =
   | { key: 'allowsPin' | 'missedPin'; san: string; pinned: Target; behind: Target }
   | { key: 'trapped'; san: string; piece: Target }
   | { key: 'losingTrade' }
+  | { key: 'doubledPawn'; square: string; color: 'w' | 'b' }
+  | { key: 'isolatedPawn'; square: string; color: 'w' | 'b' }
+  | { key: 'openFile'; file: string }
+  | { key: 'undeveloped'; piece: PieceSymbol; square: string }
 
 export type Theme = (typeof THEMES)[number]
 
@@ -98,6 +102,17 @@ export function explainMove(move: MoveReview, fenBefore: string, before?: Score,
     const pin = pinAfter(fenBefore, move.bestUci)
     if (pin) return { key: 'missedPin', san: move.bestSan, ...pin }
   }
+
+  const positional = positionalFeatures(fenBefore)
+  const moverFeatures = positional.filter((feature) => {
+    if (feature.key === 'doubledPawn' || feature.key === 'isolatedPawn') return feature.color === move.color
+    if (feature.key === 'undeveloped') return true
+    return false
+  })
+  const isolated = moverFeatures.find((feature) => feature.key === 'isolatedPawn')
+  if (isolated?.key === 'isolatedPawn') return { key: 'isolatedPawn', square: isolated.square, color: isolated.color }
+  const doubled = moverFeatures.find((feature) => feature.key === 'doubledPawn')
+  if (doubled?.key === 'doubledPawn') return { key: 'doubledPawn', square: doubled.square, color: doubled.color }
   return null
 }
 
@@ -109,6 +124,11 @@ export function aboutReply(e: Explanation): boolean {
     case 'trapped':
     case 'backRank':
       return true
+    case 'doubledPawn':
+    case 'isolatedPawn':
+    case 'openFile':
+    case 'undeveloped':
+      return false
     default:
       return false
   }
@@ -134,5 +154,13 @@ export function explanationTheme(e: Explanation): Theme {
       return 'trappedPiece'
     case 'losingTrade':
       return 'endgame'
+    case 'doubledPawn':
+      return 'pawnEndgame'
+    case 'isolatedPawn':
+      return 'middlegame'
+    case 'openFile':
+      return 'rookEndgame'
+    case 'undeveloped':
+      return 'opening'
   }
 }

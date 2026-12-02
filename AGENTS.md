@@ -1,5 +1,13 @@
 # AGENTS.md
 
+## ChessLab fork baseline
+
+This workspace is based on upstream Open Chess commit
+`84747b05b41437baf1af9733cc8886cb19c53e1f` (GPL-3.0-or-later). Preserve its
+license notices and third-party attributions. ChessLab changes must remain
+compatible with the upstream GPL, and upstream source boundaries must be
+documented in `docs/UPSTREAM-AUDIT.md` and `ATTRIBUTIONS.md`.
+
 Instructions for coding agents working on Open Chess: what the project is, how work is done in this repository and how versions work. If something here conflicts with an old habit in the git history, this file wins.
 
 `CLAUDE.md` imports this file, so there is one set of rules whichever agent reads them. How the project is built with agents is described in [docs/built-with-agents.md](docs/built-with-agents.md).

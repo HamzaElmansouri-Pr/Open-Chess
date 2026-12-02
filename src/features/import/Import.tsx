@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { MagnifyingGlass, DownloadSimple, CheckCircle, FileArrowUp } from '@phosphor-icons/react'
 import { PageHeader, Panel, Segmented, Skeleton, toast, useOnline } from '../../ui/kit'
-import { chesscomArchives, chesscomMonth, importPgnText, importRemote, importedIds, lichessGames, NotFoundError, RateLimitError, type RemoteGame } from './sources'
+import { chesscomArchives, chesscomMonth, importPgnText, importRemote, importedIds, lichessGames, MAX_PGN_BYTES, NotFoundError, PgnTooLargeError, RateLimitError, type RemoteGame } from './sources'
 import { useSettings } from '../../settings'
 
 type Source = 'chesscom' | 'lichess' | 'pgn'
@@ -200,21 +200,25 @@ export default function Import() {
 
   const importPgn = (text: string) =>
     exclusive(async () => {
-      // the names remembered from chess.com and Lichess tell which side is the user's
-      const { rows, existing, failed } = await importPgnText(text, {
-        usernames: [remembered('chesscom'), remembered('lichess')],
-        onProgress: (done, total) => setBusy({ done, total }),
-      })
-      if (failed && rows.length) toast(t('import.failed', { count: failed }), 'error')
-      if (!rows.length) {
-        toast(t('analysis.invalidPgn'), 'error')
-        return
+      try {
+        // the names remembered from chess.com and Lichess tell which side is the user's
+        const { rows, existing, failed } = await importPgnText(text, {
+          usernames: [remembered('chesscom'), remembered('lichess')],
+          onProgress: (done, total) => setBusy({ done, total }),
+        })
+        if (failed && rows.length) toast(t('import.failed', { count: failed }), 'error')
+        if (!rows.length) {
+          toast(t('analysis.invalidPgn'), 'error')
+          return
+        }
+        if (rows.length > existing) toast(t('import.imported', { count: rows.length - existing }), 'success')
+        if (existing) toast(t('import.alreadyHad', { count: existing }))
+        setPgn('')
+        if (rows.length === 1) nav(`/review/${rows[0].id}`)
+        else nav('/games')
+      } catch (e) {
+        toast(e instanceof PgnTooLargeError ? t('import.pgnTooLarge') : t('analysis.invalidPgn'), 'error')
       }
-      if (rows.length > existing) toast(t('import.imported', { count: rows.length - existing }), 'success')
-      if (existing) toast(t('import.alreadyHad', { count: existing }))
-      setPgn('')
-      if (rows.length === 1) nav(`/review/${rows[0].id}`)
-      else nav('/games')
     })
 
   const progress = busy && busy.total > 1 && (
@@ -379,7 +383,13 @@ export default function Import() {
                     const f = e.target.files?.[0]
                     // cleared first: picking the same file again must fire onChange
                     e.target.value = ''
-                    if (f) await importPgn(await f.text())
+                    if (f) {
+                      if (f.size > MAX_PGN_BYTES) {
+                        toast(t('import.pgnTooLarge'), 'error')
+                        return
+                      }
+                      await importPgn(await f.text())
+                    }
                   }}
                 />
               </label>

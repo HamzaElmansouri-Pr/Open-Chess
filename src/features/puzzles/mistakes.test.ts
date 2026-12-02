@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cpFor, goodEnough, mistakesFromGame } from './mistakes'
+import { cpFor, goodEnough, mistakesFromGame, puzzleUnique } from './mistakes'
 import type { GameRow } from '../../db/db'
 import type { MoveReview } from '../review/classify'
 
@@ -28,6 +28,10 @@ describe('mistakesFromGame', () => {
 })
 
 describe('alternative answers', () => {
+  it('rejects terminal and bare positions as tactical puzzles', () => {
+    expect(puzzleUnique('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1')).toBe(false)
+    expect(puzzleUnique('not a fen')).toBe(false)
+  })
   it('reads scores from the solver’s side, mates above any material', () => {
     expect(cpFor({ cp: 120 }, 'w')).toBe(120)
     expect(cpFor({ cp: 120 }, 'b')).toBe(-120)

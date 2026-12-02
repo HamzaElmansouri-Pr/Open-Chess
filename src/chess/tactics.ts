@@ -174,3 +174,53 @@ export function tradeIntoEndgame(fen: string, uci: string, reply: string | undef
   const back = playUci(c, reply)
   return !!back?.captured && isEndgame(c)
 }
+
+export type PositionalFeature =
+  | { key: 'hanging'; piece: PieceSymbol; square: Square }
+  | { key: 'undeveloped'; piece: PieceSymbol; square: Square }
+  | { key: 'kingExposed'; color: Color }
+  | { key: 'passedPawn'; square: Square; color: Color }
+  | { key: 'isolatedPawn'; square: Square; color: Color }
+  | { key: 'doubledPawn'; square: Square; color: Color }
+  | { key: 'openFile'; file: string }
+
+/** Conservative static position facts for deterministic coaching. */
+export function positionalFeatures(fen: string): PositionalFeature[] {
+  const c = new Chess(fen)
+  const out: PositionalFeature[] = []
+  for (const color of ['w', 'b'] as const) {
+    for (const p of piecesOf(c, color)) {
+      if (p.piece !== 'p' && p.piece !== 'k' && threatened(c, p.square)) {
+        out.push({ key: 'hanging', piece: p.piece, square: p.square })
+      }
+      if (p.piece === 'n' || p.piece === 'b') {
+        const homeRank = color === 'w' ? '1' : '8'
+        if (p.square[1] === homeRank) out.push({ key: 'undeveloped', piece: p.piece, square: p.square })
+      }
+    }
+  }
+
+  for (const color of ['w', 'b'] as const) {
+    const pawns = piecesOf(c, color).filter((p) => p.piece === 'p')
+    const pawnFiles = new Map<string, Target[]>()
+    for (const pawn of pawns) {
+      const file = pawn.square[0]
+      pawnFiles.set(file, [...(pawnFiles.get(file) ?? []), pawn])
+    }
+    for (const [file, list] of pawnFiles) {
+      if (list.length >= 2) {
+        out.push({ key: 'doubledPawn', square: list[list.length - 1].square, color })
+      }
+      const neighbors = [FILES[FILES.indexOf(file) - 1], FILES[FILES.indexOf(file) + 1]].filter(Boolean)
+      if (!neighbors.some((neighbor) => pawnFiles.has(neighbor))) {
+        for (const pawn of list) out.push({ key: 'isolatedPawn', square: pawn.square, color })
+      }
+    }
+  }
+
+  for (const file of FILES) {
+    const occupied = c.board().flat().filter((p) => p?.square[0] === file)
+    if (!occupied.some((p) => p?.type === 'p')) out.push({ key: 'openFile', file })
+  }
+  return out
+}

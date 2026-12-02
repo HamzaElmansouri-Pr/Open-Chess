@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backRankMate, forkAfter, pinAfter, trappedAfter, tradeIntoEndgame } from './tactics'
+import { backRankMate, forkAfter, pinAfter, trappedAfter, tradeIntoEndgame, positionalFeatures } from './tactics'
 
 describe('forkAfter', () => {
   it('finds a knight hitting king and rook', () => {
@@ -55,6 +55,29 @@ describe('trappedAfter', () => {
   })
   it('is not trapped when it can take its way out', () => {
     expect(trappedAfter('r3k3/Bp6/8/8/8/8/8/4K3 b - - 0 1', 'b7b6')).toBeNull()
+  })
+})
+
+describe('positionalFeatures', () => {
+  it('detects doubled and isolated pawns conservatively', () => {
+    const features = positionalFeatures('4k3/8/8/8/8/P7/PP6/4K3 w - - 0 1')
+    expect(features).toContainEqual({ key: 'doubledPawn', square: 'a2', color: 'w' })
+    expect(positionalFeatures('4k3/8/8/8/8/P7/8/4K3 w - - 0 1')).toContainEqual({
+      key: 'isolatedPawn',
+      square: 'a3',
+      color: 'w',
+    })
+  })
+  it('detects open files only when no pawn occupies the file', () => {
+    const features = positionalFeatures('4k3/8/8/8/8/8/P7/4K3 w - - 0 1')
+    expect(features).toContainEqual({ key: 'openFile', file: 'b' })
+  })
+  it('detects an undeveloped knight on its home rank', () => {
+    expect(positionalFeatures('4k3/8/8/8/8/8/8/1N2K3 w - - 0 1')).toContainEqual({
+      key: 'undeveloped',
+      piece: 'n',
+      square: 'b1',
+    })
   })
 })
 

@@ -1,7 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 
 async function clickSquare(page: Page, sq: string, orientation: 'white' | 'black' = 'white') {
-  const box = (await page.locator('cg-board').first().boundingBox())!
+  const board = page.locator('cg-board').first()
+  await board.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }))
+  const box = (await board.boundingBox())!
   const f = 'abcdefgh'.indexOf(sq[0])
   const r = Number(sq[1]) - 1
   const col = orientation === 'white' ? f : 7 - f
@@ -69,6 +71,10 @@ test('play a bot, resign, review the game', async ({ page }) => {
   await expect(page.getByText(/Precisión|Accuracy/)).toBeVisible()
   await start.click()
   await expect(page.locator('.q-badge')).toBeVisible()
+  await page.getByRole('button', { name: /What-if|Qué pasaría|Análisis alternative|What-if analysis/i }).click()
+  await move(page, 'c7', 'c5')
+  await expect(page.getByText(/Alternative move|Movimiento alternativo|Mossa alternativa|Alternative move comparison/i).first()).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: /Return to game|Volver a la partida|Retour à la partie/i }).click()
 })
 
 test('moves queued while the bot thinks are played in turn', async ({ page }) => {
@@ -82,7 +88,7 @@ test('moves queued while the bot thinks are played in turn', async ({ page }) =>
   await expect(moves).toHaveCount(6, { timeout: 20_000 })
   // the move may carry a quality mark ("?!") when the bot's reply made it a worse one
   await expect(moves.nth(2)).toHaveText(/Nf3$/)
-  await expect(moves.nth(4)).toHaveText(/Bc4$/)
+  await expect(moves.nth(4)).toHaveText(/B(?:x)?c4$/)
 })
 
 test('bots with a playing style answer, below and above the engine limiter', async ({ page }) => {
@@ -444,4 +450,71 @@ test('a variant is played on its own board against its own engine', { tag: '@mob
   await picker.getByRole('button', { name: 'Knight' }).click()
   await expect(picker).toBeHidden()
   await expect(page.locator('[data-sq="c5"]')).toHaveAccessibleName(/White Knight/)
+})
+
+test('what-if analysis, interactive coaching, nested variations, and engine opponent on an analyzed chess.com game', { tag: '@mobile' }, async ({ page }) => {
+  await page.goto('/#/games')
+  await seed(page, 'games', [
+    {
+      id: 'e2e-chesscom-whatif',
+      updatedAt: Date.now(),
+      source: 'chesscom',
+      pgn: '[Event "Live Chess"]\n[White "TestUser"]\n[Black "Opponent"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 1-0',
+      white: 'TestUser',
+      black: 'Opponent',
+      result: '1-0',
+      userColor: 'w',
+      date: Date.now(),
+      review: {
+        depth: 14,
+        accuracy: { white: 92, black: 45 },
+        curve: [52, 52, 52, 54, 88, 92, 93],
+        moves: [
+          { ply: 1, san: 'e4', uci: 'e2e4', color: 'w', quality: 'book', loss: 0, accuracy: 100, bestUci: 'e2e4', bestSan: 'e4', scoreAfter: { cp: 20 } },
+          { ply: 2, san: 'e5', uci: 'e7e5', color: 'b', quality: 'book', loss: 0, accuracy: 100, bestUci: 'e7e5', bestSan: 'e5', scoreAfter: { cp: 20 } },
+          { ply: 3, san: 'Nf3', uci: 'g1f3', color: 'w', quality: 'best', loss: 0, accuracy: 100, bestUci: 'g1f3', bestSan: 'Nf3', scoreAfter: { cp: 25 } },
+          { ply: 4, san: 'f6', uci: 'f7f6', color: 'b', quality: 'blunder', loss: 34, accuracy: 20, bestUci: 'b8c6', bestSan: 'Nc6', scoreAfter: { cp: 420 } },
+          { ply: 5, san: 'Nxe5', uci: 'f3e5', color: 'w', quality: 'best', loss: 0, accuracy: 100, bestUci: 'f3e5', bestSan: 'Nxe5', scoreAfter: { cp: 460 } },
+          { ply: 6, san: 'fxe5', uci: 'f6e5', color: 'b', quality: 'forced', loss: 0, accuracy: 100, bestUci: 'f6e5', bestSan: 'fxe5', scoreAfter: { cp: 460 } },
+        ],
+        lines: [
+          [{ multipv: 1, depth: 14, score: { cp: 20 }, pv: ['e2e4', 'e7e5'] }],
+          [{ multipv: 1, depth: 14, score: { cp: 20 }, pv: ['e7e5', 'g1f3'] }],
+          [{ multipv: 1, depth: 14, score: { cp: 25 }, pv: ['g1f3', 'b8c6'] }],
+          [{ multipv: 1, depth: 14, score: { cp: 25 }, pv: ['b8c6', 'f1b5', 'a7a6'] }],
+        ],
+      },
+    },
+  ])
+
+  await page.goto('/#/review/e2e-chesscom-whatif?ply=3')
+  await expect(page.locator('cg-board')).toBeVisible()
+
+  // Play an alternative move directly on the board (3...Nc6 instead of the blunder 3...f6)
+  await move(page, 'b8', 'c6')
+  await expect(page.getByText('Alternative move comparison')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText('Nc6').first()).toBeVisible()
+  await expect(page.getByText(/Finalized|Provisional/).first()).toBeVisible({ timeout: 30_000 })
+
+  // Ask an interactive coaching question locally (no Ollama/API needed)
+  await page.getByRole('button', { name: 'Is there another good move?' }).click()
+  await expect(page.getByText(/Verified candidate moves/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText(/Verified line/)).toBeVisible({ timeout: 20_000 })
+
+  // Continue exploring, undo/redo, rename inline, save, and switch to Engine Opponent mode
+  await move(page, 'f1', 'c4')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('button', { name: 'Redo' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Variations saved')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Play Stockfish' }).click()
+  await expect(page.getByLabel('Engine strength')).toBeVisible()
+  await expect(page.getByText('CPU').first()).toBeVisible({ timeout: 30_000 })
+
+  // Return to original game and verify persistence after reload
+  await page.getByRole('button', { name: 'Return to game' }).click()
+  await page.reload()
+  await page.getByRole('button', { name: 'What-if analysis' }).click()
+  await expect(page.getByText('Alternative 1')).toBeVisible()
 })

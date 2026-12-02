@@ -53,6 +53,21 @@ describe('gameMatcher', () => {
     expect(gameMatcher({ ...NO_FILTER, query: 'sicilian' })(g({ opening: 'B20 Sicilian Defense' }))).toBe(true)
     expect(gameMatcher({ ...NO_FILTER, query: 'french' })(g({ opening: 'B20 Sicilian Defense' }))).toBe(false)
   })
+  it('filters by date, opponent, opening and opponent rating', () => {
+    const game = g({
+      date: Date.parse('2025-06-15T12:00:00'),
+      black: 'Rival',
+      blackElo: 1450,
+      userColor: 'w',
+      opening: 'C50 Italian Game',
+    })
+    expect(gameMatcher({ ...NO_FILTER, dateFrom: '2025-06-01', dateTo: '2025-06-30' })(game)).toBe(true)
+    expect(gameMatcher({ ...NO_FILTER, dateFrom: '2025-07-01' })(game)).toBe(false)
+    expect(gameMatcher({ ...NO_FILTER, opponent: 'riv' })(game)).toBe(true)
+    expect(gameMatcher({ ...NO_FILTER, opponentRatingMin: '1400', opponentRatingMax: '1500' })(game)).toBe(true)
+    expect(gameMatcher({ ...NO_FILTER, opponentRatingMax: '1400' })(game)).toBe(false)
+    expect(gameMatcher({ ...NO_FILTER, opening: 'Italian' })(game)).toBe(true)
+  })
 })
 
 describe('gameSpeed', () => {

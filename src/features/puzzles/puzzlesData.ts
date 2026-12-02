@@ -185,6 +185,24 @@ export async function triedIn(puzzleId: string, mode: PuzzleAttemptRow['mode']):
   return (await db.puzzleAttempts.where('puzzleId').equals(puzzleId).filter((a) => a.mode === mode && !a.deleted).count()) > 0
 }
 
+export interface SpacedPuzzleAttempt {
+  puzzleId: string
+  solved: boolean
+  date: number
+}
+
+/** Due for review when the interval has passed; failed puzzles come back sooner than solved ones. */
+export function spacedRepetitionDue(attempt: SpacedPuzzleAttempt, now = Date.now(), solvedIntervalDays = 3): boolean {
+  const interval = attempt.solved ? solvedIntervalDays * 86_400_000 : 86_400_000
+  return attempt.date + interval <= now
+}
+
+/** Stable theme priority: known weakness themes precede neutral/general training. */
+export function prioritizeThemes(weaknesses: string[], available: string[]): string[] {
+  const known = weaknesses.filter((theme) => available.includes(theme))
+  return [...new Set([...known, ...available])]
+}
+
 export async function getPuzzleRating(): Promise<Glicko> {
   return kvGet<Glicko>('puzzleRating', DEFAULT_GLICKO)
 }

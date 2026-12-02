@@ -75,3 +75,21 @@ export function forMover(c: TbCategory): TbCategory {
   const flip: Partial<Record<TbCategory, TbCategory>> = { win: 'loss', loss: 'win', 'cursed-win': 'blessed-loss', 'blessed-loss': 'cursed-win', 'maybe-win': 'maybe-loss', 'maybe-loss': 'maybe-win' }
   return flip[c] ?? c
 }
+
+/** Prefer moves that win or hold a draw, shortest wins first, before losing moves. */
+export function preferredTablebaseMoves(result: TbResult): TbMove[] {
+  const rank = (move: TbMove) => {
+    const category = forMover(move.category)
+    if (category === 'win') return 0
+    if (category === 'cursed-win' || category === 'maybe-win') return 1
+    if (category === 'draw') return 2
+    if (category === 'blessed-loss' || category === 'maybe-loss') return 3
+    if (category === 'loss') return 4
+    return 5
+  }
+  return [...result.moves].sort((a, b) =>
+    rank(a) - rank(b) ||
+    (a.dtm == null ? 1 : -1) - (b.dtm == null ? 1 : -1) ||
+    Math.abs(a.dtm ?? 999) - Math.abs(b.dtm ?? 999),
+  )
+}

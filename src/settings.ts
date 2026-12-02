@@ -52,6 +52,16 @@ export interface Settings {
   highContrast: boolean
   haptics: boolean
   reviewDepth: number
+  engineProfile: 'fast' | 'standard' | 'deep' | 'custom'
+  reviewMovetime: number
+  reviewMultipv: number
+  engineHashMb: number
+  ollamaEnabled: boolean
+  ollamaUrl: string
+  ollamaModel: string
+  coachingDifficulty: 'beginner' | 'club' | 'advanced'
+  trainingSessionMinutes: 15 | 30 | 60 | 'custom'
+  customTrainingMinutes: number
   assist: AssistSettings
   /** optional personal token: the Lichess opening explorer requires one */
   lichessToken: string
@@ -74,6 +84,16 @@ export const useSettings = create<Settings>()(
       highContrast: false,
       haptics: true,
       reviewDepth: 14,
+      engineProfile: 'fast',
+      reviewMovetime: 1200,
+      reviewMultipv: 2,
+      engineHashMb: 32,
+      ollamaEnabled: false,
+      ollamaUrl: 'http://127.0.0.1:11434',
+      ollamaModel: '',
+      coachingDifficulty: 'club',
+      trainingSessionMinutes: 30,
+      customTrainingMinutes: 45,
       assist: { eval: false, threats: false, suggest: false, feedback: true, engine: false },
       lichessToken: '',
       set: (patch) => set(patch),
@@ -104,6 +124,9 @@ const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
   board: ['green', 'brown', 'blue', 'gray', 'purple'] satisfies BoardTheme[],
   pieces: PIECE_SETS,
   soundSet: SOUND_SETS,
+  engineProfile: ['fast', 'standard', 'deep', 'custom'],
+  coachingDifficulty: ['beginner', 'club', 'advanced'],
+  trainingSessionMinutes: ['15', '30', '60', 'custom'],
 }
 
 /** The valid part of backed-up settings, as a patch over `current`; unknown or mistyped values are dropped. */

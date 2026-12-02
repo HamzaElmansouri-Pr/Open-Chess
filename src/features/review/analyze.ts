@@ -1,9 +1,11 @@
 import { Chess } from 'chess.js'
 import { sharedEngine, type SearchResult } from '../../engine/engine'
-import { classifyMoves, gameAccuracy, repetitionDraws, terminalScore, winPercent, type PositionEval } from './classify'
+import { classifyMoves, gameAccuracy, phaseAccuracy, repetitionDraws, terminalScore, winPercent, type PositionEval } from './classify'
 import { bookChecker } from '../openings/openingsData'
 import { db, put, type GameRow } from '../../db/db'
 import { clearPartial, loadPartial, savePartial } from './partial'
+import { analysisCacheKey, getCachedAnalysis, setCachedAnalysis } from '../../engine/analysisCache'
+import type { AnalysisProfile } from '../../engine/profiles'
 
 export interface ParsedGame {
   startFen: string
@@ -32,8 +34,8 @@ const MAX_RETRIES = 3
 const RETRY_DELAY_MS = 300
 
 /** True when a search of a non-terminal position was interrupted: no lines, or short of `depth` well before the time cap. */
-export function isCut(r: SearchResult, depth: number, ms: number): boolean {
-  return !r.lines.length || (r.depth < depth && ms < MOVETIME * 0.8)
+export function isCut(r: SearchResult, depth: number, ms: number, movetime = MOVETIME): boolean {
+  return !r.lines.length || (r.depth < depth && ms < movetime * 0.8)
 }
 
 /** Runs Stockfish over every position and stores the review on the game row. */
@@ -42,6 +44,7 @@ export async function analyzeGame(
   depth: number,
   onProgress: (done: number, total: number) => void,
   signal?: { cancelled: boolean },
+  profile?: Partial<AnalysisProfile>,
 ): Promise<GameRow['review'] | null> {
   const parsed = parseGame(game.pgn)
   const engine = sharedEngine()
@@ -52,6 +55,9 @@ export async function analyzeGame(
   const total = parsed.fens.length
   const repeated = repetitionDraws(parsed.fens)
   const ucis = parsed.moves.map((m) => m.uci)
+  const movetime = profile?.movetime ?? MOVETIME
+  const multipv = profile?.multipv ?? 2
+  const hashMb = profile?.hashMb ?? 32
   if (positions.length) onProgress(positions.length, total)
   const stop = () => {
     savePartial(game.id, depth, game.pgn, positions)
@@ -68,16 +74,31 @@ export async function analyzeGame(
     } else {
       // depth is the target; the time cap keeps a long game on a slow phone from taking minutes
       // the moves so far let the engine see a repetition coming
-      const history = { startFen: parsed.startFen, moves: ucis.slice(0, i) }
+      const historyMoves = ucis.slice(0, i)
+      const cacheKey = analysisCacheKey({
+        fen,
+        startFen: parsed.startFen,
+        moves: historyMoves,
+        depth,
+        multipv,
+        hashMb,
+      })
+      const cached = await getCachedAnalysis(cacheKey)
+      if (cached) {
+        positions.push(cached)
+        onProgress(i + 1, total)
+        continue
+      }
+      const history = { startFen: parsed.startFen, moves: historyMoves }
       const run = async () => {
         const t0 = Date.now()
-        const res = await engine.search(fen, { depth, multipv: 2, movetime: MOVETIME, history })
+        const res = await engine.search(fen, { depth, multipv, movetime, hashMb, history })
         return { res, ms: Date.now() - t0 }
       }
       let { res: r, ms } = await run()
       // another user of the shared engine can cut this search short: redo it instead of storing junk.
       // Hitting the time cap legitimately ends below `depth`, so only an early stop counts as cut
-      for (let retry = 0; retry < MAX_RETRIES && !signal?.cancelled && isCut(r, depth, ms); retry++) {
+      for (let retry = 0; retry < MAX_RETRIES && !signal?.cancelled && isCut(r, depth, ms, movetime); retry++) {
         await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
         if (signal?.cancelled) break
         ;({ res: r, ms } = await run())
@@ -85,7 +106,9 @@ export async function analyzeGame(
       if (signal?.cancelled) return stop()
       // short PVs are all the review keeps, and they keep the resume save small
       const lines = r.lines.map((l) => ({ ...l, pv: l.pv.slice(0, PV_KEEP) }))
-      positions.push({ fen, lines, score: r.lines[0]?.score ?? { cp: 0 } })
+      const evaluated = { fen, lines, score: r.lines[0]?.score ?? { cp: 0 } }
+      positions.push(evaluated)
+      await setCachedAnalysis(cacheKey, evaluated)
       // every few positions: the whole array is rewritten each time, and at most a few get redone
       if (positions.length % SAVE_EVERY === 0) savePartial(game.id, depth, game.pgn, positions)
     }
@@ -95,7 +118,15 @@ export async function analyzeGame(
   const curve = positions.map((p) => winPercent(p.score))
   // short PVs are all the lines panel shows, and keep the synced row small
   const lines = positions.map((p) => p.lines)
-  const review = { depth, accuracy: gameAccuracy(curve, parsed.startFen.split(' ')[1] === 'b' ? 'b' : 'w'), moves, curve, lines }
+  const firstMover: 'w' | 'b' = parsed.startFen.split(' ')[1] === 'b' ? 'b' : 'w'
+  const review = {
+    depth,
+    accuracy: gameAccuracy(curve, firstMover),
+    phaseAccuracy: phaseAccuracy(curve, parsed.fens, firstMover),
+    moves,
+    curve,
+    lines,
+  }
   await put<GameRow>('games', { ...game, review })
   clearPartial(game.id)
   return review

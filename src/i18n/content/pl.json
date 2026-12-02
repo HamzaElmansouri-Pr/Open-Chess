@@ -125,6 +125,16 @@
         "Grasz czarnymi. Ustaw wieżę na swojej trzeciej linii (szóstej), aby biały król nie mógł przejść.",
         "Pion się posunął. Przestaw wieżę na pierwszą linię: stamtąd będziesz szachować od tyłu, a biały król nie znajdzie schronienia."
       ]
+    },
+    "bishop-endgame": {
+      "title": "Końcówki gońcowe",
+      "intro": "Gońce kontrolują długie przekątne. Aktywizuj króla, unikaj słabych pionów i rozróżniaj gońce tego samego i przeciwnych kolorów.",
+      "steps": ["Aktywizuj króla i wykorzystaj przewagę, nie pozwalając czarnemu królowi uciec."]
+    },
+    "knight-endgame": {
+      "title": "Końcówki skoczkowe",
+      "intro": "Skoczek jest wolniejszy w przemieszczaniu po szachownicy i mocny w zamkniętych pozycjach. Aktywność i wsparty pionek przechodzący są ważniejsze niż pogoń za królem.",
+      "steps": ["Zanim posuniesz pionka przechodzącego, wesprzyj go królem i skoczkiem."]
     }
   },
   "bots": {

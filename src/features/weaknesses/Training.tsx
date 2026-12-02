@@ -18,15 +18,19 @@ export default function Training() {
   const games = useLiveQuery(() => db.games.filter((g) => !g.deleted && !!g.review && !!g.userColor).toArray(), [])
   const profile = useMemo(() => (games ? buildProfile(games) : undefined), [games])
   const ready = !!profile && profile.games >= MIN_GAMES
+  const trainingSessionMinutes = useSettings((s) => s.trainingSessionMinutes)
+  const customTrainingMinutes = useSettings((s) => s.customTrainingMinutes)
 
   // the stored plan, live (a sync pull or another tab may write it) and only while it is this week's;
   // a new one is made once the profile can back it
   const stored = useLiveQuery(() => kvGet<WeeklyPlan | null>(PLAN_KEY, null), [])
   const plan = stored === undefined ? undefined : planIsCurrent(stored, new Date()) ? stored : null
-  const makePlan = (p: Profile) => void kvSet(PLAN_KEY, buildPlan(p, new Date(), p.mistakes.length > 0))
+  const makePlan = (p: Profile) =>
+    void kvSet(PLAN_KEY, buildPlan(p, new Date(), p.mistakes.length > 0, trainingSessionMinutes, customTrainingMinutes))
   useEffect(() => {
-    if (plan === null && profile && profile.games >= MIN_GAMES) void kvSet(PLAN_KEY, buildPlan(profile, new Date(), profile.mistakes.length > 0))
-  }, [plan, profile])
+    if (plan === null && profile && profile.games >= MIN_GAMES)
+      void kvSet(PLAN_KEY, buildPlan(profile, new Date(), profile.mistakes.length > 0, trainingSessionMinutes, customTrainingMinutes))
+  }, [plan, profile, trainingSessionMinutes, customTrainingMinutes])
 
   return (
     <div className="mx-auto max-w-4xl pb-8">
@@ -84,6 +88,11 @@ function Weaknesses({ profile }: { profile: Profile }) {
                   {i + 1}. {t(`themes.${w.theme}`, w.theme)}
                 </span>
                 <span className="tabular shrink-0 text-[13px] text-fg-3">{t('training.times', { count: w.count })}</span>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[12px] text-fg-3">
+                <span>{t('training.evidenceGames', { count: w.evidenceGames })}</span>
+                <span className={w.severity >= 2.5 ? 'font-bold text-danger' : ''}>{t('training.severity', { value: fmtDecimal(w.severity) })}</span>
+                <span>{t(`training.weaknessTrend.${w.trend}`, { recent: w.recentCount, earlier: w.earlierCount })}</span>
               </div>
               <ul className="space-y-1 text-[14px]">
                 {w.examples.map((m) => (

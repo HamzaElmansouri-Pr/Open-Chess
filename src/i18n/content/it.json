@@ -79,6 +79,16 @@
       "title": "La difesa Philidor",
       "intro": "Con torre contro torre e pedone, la difesa Philidor tiene la patta. Finché il pedone non è arrivato alla tua terza traversa, la torre resta lì e non lascia passare il re. Quando il pedone avanza, il re avversario non ha più riparo: la tua torre va in fondo e dà scacco da dietro.",
       "steps": ["Giochi con il Nero. Porta la torre sulla tua terza traversa (la sesta) così il re bianco non può avanzare.", "Il pedone è avanzato. Ora porta la torre in prima traversa: da lì darai scacco da dietro e il re bianco non avrà riparo."]
+    },
+    "bishop-endgame": {
+      "title": "Finali di alfieri",
+      "intro": "Gli alfieri controllano lunghe diagonali. Mantieni il re attivo, evita pedoni deboli e distingue i finali con alfieri dello stesso colore.",
+      "steps": ["Mantieni il re attivo e trasforma il vantaggio senza lasciare scappare il re nero."]
+    },
+    "knight-endgame": {
+      "title": "Finali di cavalli",
+      "intro": "I cavalli sono lenti ad attraversare la scacchiera e forti nelle posizioni chiuse. Attività e pedone passato sostenuto contano più dell’inseguimento del re.",
+      "steps": ["Sostieni il pedone passato con re e cavallo prima di avanzarlo."]
     }
   },
   "bots": {

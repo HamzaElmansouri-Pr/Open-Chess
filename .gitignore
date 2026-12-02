@@ -17,3 +17,6 @@ playwright-report
 *.tsbuildinfo
 dev-dist
 todo.md
+
+# Local working notes / master prompt (not part of the app)
+prompt.md

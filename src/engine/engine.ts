@@ -27,6 +27,7 @@ export interface SearchOptions {
   depth?: number
   movetime?: number
   multipv?: number
+  hashMb?: number
   /** UCI_Elo limiting (1320-3190) */
   elo?: number
   /** Skill Level 0-20 */
@@ -52,7 +53,7 @@ export class Engine {
   private error: Error | null = null
   private queue: Promise<unknown> = Promise.resolve()
   private gen = 0
-  private current: { multipv: number; elo?: number; skill?: number } = { multipv: 1 }
+  private current: { multipv: number; elo?: number; skill?: number; hashMb: number } = { multipv: 1, hashMb: 32 }
 
   constructor() {
     this.worker = new Worker(ENGINE_URL)
@@ -148,6 +149,11 @@ export class Engine {
     if (multipv !== this.current.multipv) {
       this.send(`setoption name MultiPV value ${multipv}`)
       this.current.multipv = multipv
+    }
+    const hashMb = Math.max(16, Math.min(512, opts.hashMb ?? 32))
+    if (hashMb !== this.current.hashMb) {
+      this.send(`setoption name Hash value ${hashMb}`)
+      this.current.hashMb = hashMb
     }
     if (opts.elo !== this.current.elo) {
       if (opts.elo) {

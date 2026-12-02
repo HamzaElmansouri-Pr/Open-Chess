@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chesscomTimeControl, hash64, parseLichessGames, pgnDate, pgnIdentity, rowIdFor, splitPgn, userColorFor } from './sources'
+import { chesscomTimeControl, hash64, importPgnText, MAX_PGN_BYTES, parseLichessGames, pgnDate, pgnIdentity, PgnTooLargeError, rowIdFor, splitPgn, userColorFor } from './sources'
 
 const game = (id: string, status: string, extra: object = {}) =>
   JSON.stringify({
@@ -26,6 +26,12 @@ describe('parseLichessGames', () => {
     expect(games.map((g) => g.externalId)).toEqual(['lichess:a', 'lichess:e'])
     expect(games.map((g) => g.result)).toEqual(['1-0', '1/2-1/2'])
     expect(games[0].black).toBe('Stockfish 3')
+  })
+})
+
+describe('PGN import limits', () => {
+  it('rejects inputs larger than 10 MB', async () => {
+    await expect(importPgnText('x'.repeat(MAX_PGN_BYTES + 1))).rejects.toBeInstanceOf(PgnTooLargeError)
   })
 })
 

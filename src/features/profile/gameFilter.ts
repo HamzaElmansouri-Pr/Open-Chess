@@ -24,11 +24,29 @@ export interface GameFilter {
   result: 'all' | Outcome
   color: 'all' | 'w' | 'b'
   speed: 'all' | Speed
+  dateFrom: string
+  dateTo: string
+  opponent: string
+  opponentRatingMin: string
+  opponentRatingMax: string
+  opening: string
   /** matched against both players' names and the opening */
   query: string
 }
 
-export const NO_FILTER: GameFilter = { source: 'all', result: 'all', color: 'all', speed: 'all', query: '' }
+export const NO_FILTER: GameFilter = {
+  source: 'all',
+  result: 'all',
+  color: 'all',
+  speed: 'all',
+  dateFrom: '',
+  dateTo: '',
+  opponent: '',
+  opponentRatingMin: '',
+  opponentRatingMax: '',
+  opening: '',
+  query: '',
+}
 
 /** The game's result for the user; a game without the user's side (someone else's, imported) has none, draws included. */
 export function gameOutcome(g: Pick<GameRow, 'result' | 'userColor'>): Outcome | null {
@@ -45,6 +63,12 @@ const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
  */
 export function gameMatcher(f: GameFilter, shownName: (name: string, g: GameRow) => string = (n) => n): (g: GameRow) => boolean {
   const q = fold(f.query.trim())
+  const opponentQuery = fold(f.opponent.trim())
+  const openingQuery = fold(f.opening.trim())
+  const dateFrom = f.dateFrom ? Date.parse(`${f.dateFrom}T00:00:00`) : null
+  const dateTo = f.dateTo ? Date.parse(`${f.dateTo}T23:59:59.999`) : null
+  const ratingMin = f.opponentRatingMin.trim() ? Number(f.opponentRatingMin) : null
+  const ratingMax = f.opponentRatingMax.trim() ? Number(f.opponentRatingMax) : null
   return (g) => {
     if (g.deleted) return false
     const played = g.source === 'bot' || g.source === 'local'
@@ -53,6 +77,14 @@ export function gameMatcher(f: GameFilter, shownName: (name: string, g: GameRow)
     if (f.color !== 'all' && g.userColor !== f.color) return false
     if (f.result !== 'all' && gameOutcome(g) !== f.result) return false
     if (f.speed !== 'all' && gameSpeed(g.timeControl) !== f.speed) return false
+    if (dateFrom !== null && g.date < dateFrom) return false
+    if (dateTo !== null && g.date > dateTo) return false
+    const opponentName = g.userColor === 'w' ? g.black : g.userColor === 'b' ? g.white : ''
+    if (opponentQuery && !fold(opponentName).includes(opponentQuery)) return false
+    if (openingQuery && !fold(g.opening ?? '').includes(openingQuery)) return false
+    const opponentRating = g.userColor === 'w' ? g.blackElo : g.userColor === 'b' ? g.whiteElo : undefined
+    if (ratingMin !== null && (opponentRating === undefined || opponentRating < ratingMin)) return false
+    if (ratingMax !== null && (opponentRating === undefined || opponentRating > ratingMax)) return false
     if (q && !fold(`${shownName(g.white, g)}\n${shownName(g.black, g)}\n${g.opening ?? ''}`).includes(q)) return false
     return true
   }

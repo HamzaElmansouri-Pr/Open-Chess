@@ -16,6 +16,7 @@ import { ExplorerError, cachedExplorer, fetchExplorer, type ExplorerDb, type Exp
 import { addLine, removeLine } from './repertoire'
 import { db } from '../../db/db'
 import { fmtCompact } from '../../i18n/format'
+import { openingLesson, personalOpeningStats } from './analytics'
 
 type Tab = 'explorer' | 'repertoire'
 
@@ -292,6 +293,7 @@ function StatsTable({ stats, onPlay }: { stats: ExplorerResult; onPlay: (uci: st
 function RepertoirePanel({ onShow }: { onShow: (line: string, color: 'w' | 'b') => void }) {
   const { t } = useTranslation()
   const rows = useLiveQuery(() => db.repertoire.filter((r) => !r.deleted).toArray(), [])
+  const openingStats = useLiveQuery(async () => personalOpeningStats(await db.games.filter((g) => !g.deleted).toArray()), [])
   const now = Date.now()
   const lines = useMemo(() => {
     const m = new Map<string, { line: string; color: 'w' | 'b' }>()
@@ -348,6 +350,27 @@ function RepertoirePanel({ onShow }: { onShow: (line: string, color: 'w' | 'b') 
             </li>
           ))}
         </ul>
+      )}
+      {openingStats && openingStats.length > 0 && (
+        <div className="mt-4 border-t border-line pt-3">
+          <h2 className="mb-2 text-[14px] font-extrabold">{t('openings.personalStats')}</h2>
+          <ul className="grid gap-2">
+            {openingStats.slice(0, 5).map((row) => {
+              const lesson = openingLesson(row.name)
+              return (
+                <li key={row.name} className="rounded-lg bg-panel-2 p-3">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-bold">{row.name}</span>
+                    <span className="tabular text-[13px] text-fg-2">{row.score.toFixed(0)}% · {row.games}g</span>
+                  </div>
+                  {row.accuracy !== null && <p className="tabular mt-1 text-[12px] text-fg-3">{t('openings.accuracy')}: {row.accuracy.toFixed(1)}%</p>}
+                  <p className="mt-2 text-[12px] text-fg-2"><b>{t('openings.plan')}:</b> {lesson.objectives.join(' · ')}</p>
+                  <p className="mt-1 text-[12px] text-fg-3">{lesson.break}</p>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
       )}
     </div>
   )

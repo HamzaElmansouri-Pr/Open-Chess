@@ -86,6 +86,13 @@ describe('buildProfile', () => {
     expect(p.weaknesses).toHaveLength(1)
     expect(p.weaknesses[0]).toMatchObject({ theme: 'hangingPiece', count: 2 })
     expect(p.weaknesses[0].examples.map((m) => m.gameId)).toEqual(['g2', 'g1'])
+    expect(p.weaknesses[0]).toMatchObject({
+      evidenceGames: 2,
+      severity: 3,
+      recentCount: 2,
+      earlierCount: 0,
+      trend: 'worse',
+    })
   })
   it('needs two games of an opening family to rate it', () => {
     expect(p.byOpening).toEqual([{ name: 'King’s Pawn Game', games: 2, moves: 6, mistakes: 2, per100: (2 / 6) * 100 }])
@@ -102,6 +109,13 @@ describe('weekly plan', () => {
   const p = buildProfile([game('g1', HANG, { 5: 'blunder' }), game('g2', HANG, { 5: 'blunder' }), game('g3', HANG, {})])
   // a Wednesday
   const now = new Date(2026, 9, 28, 15)
+  it('scales puzzle counts for session duration', () => {
+    expect(buildPlan(p, now, true, 15).days[0].count).toBe(5)
+    expect(buildPlan(p, now, true, 30).days[0].count).toBe(10)
+    expect(buildPlan(p, now, true, 60).days[0].count).toBe(20)
+    expect(buildPlan(p, now, true, 'custom', 120).sessionMinutes).toBe('custom')
+    expect(buildPlan(p, now, true, 'custom', 120).customMinutes).toBe(120)
+  })
   it('starts on Monday and spreads the worst themes over the week', () => {
     const plan = buildPlan(p, now, true)
     expect(plan.start).toBe('2026-10-26')
@@ -120,7 +134,7 @@ describe('weekly plan', () => {
     expect(dayKey(weekStart(new Date(2026, 10, 1)))).toBe('2026-10-26')
   })
   it('counts the day’s attempts of its theme', () => {
-    const day = { day: '2026-10-28', theme: 'fork' as const, count: 10 }
+    const day = { day: '2026-10-28', theme: 'fork' as const, count: 10, minutes: 30 }
     const at = (h: number) => new Date(2026, 9, 28, h).getTime()
     const attempts = [
       { date: at(9), mode: 'theme', theme: 'fork' },

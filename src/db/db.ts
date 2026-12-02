@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { MoveReview } from '../features/review/classify'
+import type { MoveReview, PositionEval } from '../features/review/classify'
 import type { PvLine } from '../engine/engine'
+import type { VariationTree } from '../features/review/variations'
 
 /** Every synced row carries these. */
 export interface SyncRow {
@@ -29,11 +30,17 @@ export interface GameRow extends SyncRow {
   review?: {
     depth: number
     accuracy: { white: number; black: number }
+    phaseAccuracy?: {
+      opening: { white: number; black: number; moves: number; whiteMoves: number; blackMoves: number }
+      middlegame: { white: number; black: number; moves: number; whiteMoves: number; blackMoves: number }
+      endgame: { white: number; black: number; moves: number; whiteMoves: number; blackMoves: number }
+    }
     moves: MoveReview[]
     /** win% (White POV) per position */
     curve: number[]
     /** engine lines per position, PVs shortened; missing on older reviews */
     lines?: PvLine[][]
+    variations?: VariationTree
   }
 }
 
@@ -102,6 +109,12 @@ export interface KvRow extends SyncRow {
   value: unknown
 }
 
+export interface AnalysisCacheRow {
+  id: string
+  result: PositionEval
+  updatedAt: number
+}
+
 export class OpenChessDB extends Dexie {
   games!: EntityTable<GameRow, 'id'>
   puzzleAttempts!: EntityTable<PuzzleAttemptRow, 'id'>
@@ -109,6 +122,7 @@ export class OpenChessDB extends Dexie {
   lessonProgress!: EntityTable<LessonProgressRow, 'id'>
   kv!: EntityTable<KvRow, 'id'>
   clones!: EntityTable<CloneRow, 'id'>
+  analysisCache!: EntityTable<AnalysisCacheRow, 'id'>
 
   constructor() {
     super('open-chess')
@@ -120,6 +134,7 @@ export class OpenChessDB extends Dexie {
       kv: 'id, updatedAt',
     })
     this.version(2).stores({ clones: 'id, createdAt' })
+    this.version(3).stores({ analysisCache: 'id, updatedAt' })
   }
 }
 

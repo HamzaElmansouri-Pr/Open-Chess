@@ -32,6 +32,11 @@ export interface Rate {
 export interface Weakness {
   theme: Theme
   count: number
+  severity: number
+  evidenceGames: number
+  recentCount: number
+  earlierCount: number
+  trend: 'improved' | 'worse' | 'stable'
   /** the most recent ones first, to open in the review */
   examples: Mistake[]
 }
@@ -142,9 +147,28 @@ export function buildProfile(games: GameRow[]): Profile {
 
   const themes = new Map<Theme, Mistake[]>()
   for (const m of mistakes) if (m.theme) themes.set(m.theme, [...(themes.get(m.theme) ?? []), m])
+  const recentCut = read.slice(0, Math.min(TREND_GAMES, read.length))
+  const recentIds = new Set(recentCut.map((x) => x.g.id))
+  const earlierIds = new Set(read.slice(TREND_GAMES).map((x) => x.g.id))
+  const severityOf = (m: Mistake): number => m.theme === 'hangingPiece' ? 3 : m.phase === 'opening' ? 1 : 2
   const weaknesses = [...themes]
-    .map(([theme, list]) => ({ theme, count: list.length, examples: list.slice(0, 3) }))
-    .sort((a, b) => b.count - a.count)
+    .map(([theme, list]) => {
+      const recentCount = list.filter((m) => recentIds.has(m.gameId)).length
+      const earlierCount = list.filter((m) => earlierIds.has(m.gameId)).length
+      const trend: 'improved' | 'worse' | 'stable' = recentCount < earlierCount ? 'improved' : recentCount > earlierCount ? 'worse' : 'stable'
+      const severity = list.reduce((sum, m) => sum + severityOf(m), 0) / list.length
+      return {
+        theme,
+        count: list.length,
+        severity,
+        evidenceGames: new Set(list.map((m) => m.gameId)).size,
+        recentCount,
+        earlierCount,
+        trend,
+        examples: [...list].sort((a, b) => b.date - a.date).slice(0, 3),
+      }
+    })
+    .sort((a, b) => b.severity * b.count - a.severity * a.count)
     .slice(0, TOP)
 
   const sum = (part: typeof read) =>
@@ -163,15 +187,17 @@ export interface PlanDay {
   day: string
   theme: Theme | 'mistakes'
   count: number
+  minutes: number
 }
 
 export interface WeeklyPlan {
   /** the Monday it starts on */
   start: string
   days: PlanDay[]
+  sessionMinutes: 15 | 30 | 60 | 'custom'
+  customMinutes?: number
 }
 
-const PUZZLES_PER_DAY = 10
 /** a phase's own puzzle theme, for profiles without enough tactical themes */
 const PHASE_THEME: Record<Phase, Theme> = { opening: 'opening', middlegame: 'middlegame', endgame: 'endgame' }
 
@@ -190,19 +216,29 @@ export function weekStart(d: Date): Date {
  * A week of puzzles: the worst theme three days, the second two, the third one, and the last day
  * on the user's own mistakes when there are any. Missing themes are filled from the worst phase.
  */
-export function buildPlan(profile: Profile, now: Date, hasMistakePuzzles: boolean): WeeklyPlan {
+export function buildPlan(
+  profile: Profile,
+  now: Date,
+  hasMistakePuzzles: boolean,
+  sessionMinutes: 15 | 30 | 60 | 'custom' = 30,
+  customMinutes = 30,
+): WeeklyPlan {
   const worstPhase = [...PHASES].sort((a, b) => profile.byPhase[b].per100 - profile.byPhase[a].per100)[0]
   const pool: Theme[] = profile.weaknesses.map((w) => w.theme)
   for (const p of [worstPhase, ...PHASES]) if (pool.length < TOP && !pool.includes(PHASE_THEME[p])) pool.push(PHASE_THEME[p])
   const [a, b, c] = pool
   const order: (Theme | 'mistakes')[] = [a, b, a, c, b, a, hasMistakePuzzles ? 'mistakes' : c]
   const start = weekStart(now)
+  const minutes = sessionMinutes === 'custom'
+    ? Math.max(15, Math.min(180, customMinutes))
+    : sessionMinutes
+  const puzzleCount = minutes <= 15 ? 5 : minutes <= 30 ? 10 : minutes <= 60 ? 20 : 30
   const days = order.map((theme, i) => {
     const d = new Date(start)
     d.setDate(start.getDate() + i)
-    return { day: dayKey(d), theme, count: PUZZLES_PER_DAY }
+    return { day: dayKey(d), theme, count: puzzleCount, minutes }
   })
-  return { start: dayKey(start), days }
+  return { start: dayKey(start), days, sessionMinutes, customMinutes: sessionMinutes === 'custom' ? minutes : undefined }
 }
 
 /** A stored plan is for the current week. */

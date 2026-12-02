@@ -1,3 +1,8 @@
+> ChessLab foundation: this workspace is the audited Open Chess baseline for CHESS-002.
+> Upstream attribution and license details are in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
+> The ChessLab architecture and engine plan are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> and [docs/ENGINE-INTEGRATION.md](docs/ENGINE-INTEGRATION.md).
+
 <div align="center">
 
 <img src="public/icon-512.png" width="112" alt="Open Chess" />
@@ -98,17 +103,19 @@ Open Chess puts those pieces together in one app with a clean, familiar interfac
 ## 📸 Screenshots
 
 <div align="center">
-<img src="docs/screenshots/play-game.png" width="49%" alt="Game against Kira with the eval bar, a suggestion arrow and engine lines" />
-<img src="docs/screenshots/play-bots.png" width="49%" alt="Choosing a bot: 13 opponents with portraits and personality" />
-<img src="docs/screenshots/review-brilliant.png" width="49%" alt="Review: 13.Rxd7 marked as brilliant" />
-<img src="docs/screenshots/puzzle.png" width="49%" alt="Rated puzzle" />
-<img src="docs/screenshots/openings.png" width="49%" alt="Opening explorer" />
-<img src="docs/screenshots/lessons.png" width="49%" alt="Lessons" />
-<br/>
-<img src="docs/screenshots/mobile-review.png" width="24%" alt="Review on a phone" />
-<img src="docs/screenshots/mobile-home.png" width="24%" alt="Home on a phone" />
-<img src="docs/screenshots/mobile-puzzle.png" width="24%" alt="Puzzle on a phone" />
-<img src="docs/screenshots/android-analysis.png" width="24%" alt="Analysis in the Android app" />
+<img src="docs/images/chesslab-foundation.png" width="49%" alt="Home" />
+<img src="docs/images/chesslab-play.png" width="49%" alt="Playing against the bots" />
+<img src="docs/images/chesslab-puzzles.png" width="49%" alt="Puzzle hub" />
+<img src="docs/images/chesslab-puzzle-rated.png" width="49%" alt="Rated puzzle" />
+<img src="docs/images/chesslab-openings.png" width="49%" alt="Opening explorer" />
+<img src="docs/images/chesslab-lessons.png" width="49%" alt="Lessons" />
+<img src="docs/images/chesslab-analysis.png" width="49%" alt="Analysis board with Stockfish" />
+<img src="docs/images/chesslab-training.png" width="49%" alt="Weak-spot training" />
+<img src="docs/images/chesslab-games.png" width="49%" alt="Game history with filters" />
+<img src="docs/images/chesslab-profile.png" width="49%" alt="Profile and analytics" />
+<img src="docs/images/chesslab-variants.png" width="49%" alt="Chess variants" />
+<img src="docs/images/chesslab-league.png" width="49%" alt="The league" />
+<img src="docs/images/chesslab-settings.png" width="49%" alt="Settings" />
 </div>
 
 ## ⚙️ How it works

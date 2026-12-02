@@ -20,12 +20,27 @@ export default function Games() {
   const [limit, setLimit] = useState(PAGE)
   // typing shouldn't re-scan the table on every keystroke before React catches up
   const query = useDeferredValue(filter.query)
-  const { source, result, color, speed } = filter
+  const { source, result, color, speed, dateFrom, dateTo, opponent, opponentRatingMin, opponentRatingMax, opening } = filter
   const match = useMemo(
-    () => gameMatcher({ source, result, color, speed, query }, (name, g) => playerName(name, g.source, t)),
-    [source, result, color, speed, query, t],
+    () =>
+      gameMatcher(
+        { source, result, color, speed, dateFrom, dateTo, opponent, opponentRatingMin, opponentRatingMax, opening, query },
+        (name, g) => playerName(name, g.source, t),
+      ),
+    [source, result, color, speed, dateFrom, dateTo, opponent, opponentRatingMin, opponentRatingMax, opening, query, t],
   )
-  const filtered = filter.source !== 'all' || filter.result !== 'all' || filter.color !== 'all' || filter.speed !== 'all' || !!filter.query.trim()
+  const filtered =
+    filter.source !== 'all' ||
+    filter.result !== 'all' ||
+    filter.color !== 'all' ||
+    filter.speed !== 'all' ||
+    !!filter.dateFrom ||
+    !!filter.dateTo ||
+    !!filter.opponent.trim() ||
+    !!filter.opponentRatingMin ||
+    !!filter.opponentRatingMax ||
+    !!filter.opening.trim() ||
+    !!filter.query.trim()
 
   // the row (PGN, review) is gone for good once deleted, so ask first
   const remove = (id: string) => window.confirm(t('games.deleteConfirm')) && void softDelete('games', id)
@@ -122,6 +137,58 @@ export default function Games() {
               </option>
             ))}
           </select>
+        </div>
+        <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('games.dateFrom')}</span>
+            <input type="date" className="field" value={filter.dateFrom} onChange={(e) => change({ dateFrom: e.target.value })} />
+          </label>
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('games.dateTo')}</span>
+            <input type="date" className="field" value={filter.dateTo} onChange={(e) => change({ dateTo: e.target.value })} />
+          </label>
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('games.opponent')}</span>
+            <input
+              type="search"
+              className="field"
+              value={filter.opponent}
+              onChange={(e) => change({ opponent: e.target.value })}
+              placeholder={t('games.opponent')}
+            />
+          </label>
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('games.opening')}</span>
+            <input
+              type="search"
+              className="field"
+              value={filter.opening}
+              onChange={(e) => change({ opening: e.target.value })}
+              placeholder={t('games.opening')}
+            />
+          </label>
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('games.opponentRatingMin')}</span>
+            <input
+              type="number"
+              min="0"
+              className="field"
+              value={filter.opponentRatingMin}
+              onChange={(e) => change({ opponentRatingMin: e.target.value })}
+              placeholder="800"
+            />
+          </label>
+          <label>
+            <span className="mb-1 block text-[12px] font-bold text-fg-3">{t('games.opponentRatingMax')}</span>
+            <input
+              type="number"
+              min="0"
+              className="field"
+              value={filter.opponentRatingMax}
+              onChange={(e) => change({ opponentRatingMax: e.target.value })}
+              placeholder="3000"
+            />
+          </label>
         </div>
         <Panel className="overflow-hidden">
           {games?.length === 0 &&

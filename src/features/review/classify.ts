@@ -124,6 +124,70 @@ export function gameAccuracy(whiteWins: number[], firstMover: 'w' | 'b' = 'w'): 
   return { white: combine(acc.w, wts.w), black: combine(acc.b, wts.b) }
 }
 
+export type GamePhase = 'opening' | 'middlegame' | 'endgame'
+
+export interface PhaseAccuracy {
+  white: number
+  black: number
+  moves: number
+  whiteMoves: number
+  blackMoves: number
+}
+
+/**
+ * Classify a position as opening, middlegame or endgame using move count and
+ * piece count. This is a transparent, deterministic heuristic, not engine AI.
+ */
+export function positionPhase(fen: string, ply: number): GamePhase {
+  const placement = fen.split(' ')[0]
+  const pieces = [...placement].filter((c) => /[prnbqkPRNBQK]/.test(c)).length
+  const queens = [...placement].filter((c) => c === 'q' || c === 'Q').length
+  if (pieces <= 12 || (pieces <= 14 && queens === 0)) return 'endgame'
+  if (ply <= 10) return 'opening'
+  return 'middlegame'
+}
+
+function mean(values: number[]): number {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 100
+}
+
+/** Per-phase mover accuracy with sample counts. Values are descriptive, never Chess.com-equivalent scores. */
+export function phaseAccuracy(
+  whiteWins: number[],
+  fens: string[],
+  firstMover: 'w' | 'b' = 'w',
+): Record<GamePhase, PhaseAccuracy> {
+  const out: Record<GamePhase, PhaseAccuracy> = {
+    opening: { white: 100, black: 100, moves: 0, whiteMoves: 0, blackMoves: 0 },
+    middlegame: { white: 100, black: 100, moves: 0, whiteMoves: 0, blackMoves: 0 },
+    endgame: { white: 100, black: 100, moves: 0, whiteMoves: 0, blackMoves: 0 },
+  }
+  const values: Record<GamePhase, { white: number[]; black: number[] }> = {
+    opening: { white: [], black: [] },
+    middlegame: { white: [], black: [] },
+    endgame: { white: [], black: [] },
+  }
+  const n = Math.min(whiteWins.length - 1, fens.length - 1)
+  for (let i = 0; i < n; i++) {
+    const white = (i % 2 === 0) === (firstMover === 'w')
+    const before = white ? whiteWins[i] : 100 - whiteWins[i]
+    const after = white ? whiteWins[i + 1] : 100 - whiteWins[i + 1]
+    const phase = positionPhase(fens[i], i)
+    values[phase][white ? 'white' : 'black'].push(moveAccuracy(before, after))
+  }
+  for (const phase of ['opening', 'middlegame', 'endgame'] as const) {
+    const v = values[phase]
+    out[phase] = {
+      white: mean(v.white),
+      black: mean(v.black),
+      moves: v.white.length + v.black.length,
+      whiteMoves: v.white.length,
+      blackMoves: v.black.length,
+    }
+  }
+  return out
+}
+
 /** Fewer moves than this say too little about a player: a short game's accuracy would read as a 3200 rating. */
 export const MIN_RATED_MOVES = 10
 
@@ -190,12 +254,35 @@ export interface MoveReview {
   uci: string
   color: 'w' | 'b'
   quality: Quality
+  evidence?: ClassificationEvidence
   /** win% loss for the mover (0-100) */
   loss: number
   accuracy: number
   bestUci: string | null
   bestSan: string | null
   scoreAfter: Score
+}
+
+export interface ClassificationEvidence {
+  winLoss: number
+  moveAccuracy: number
+  bestUci: string | null
+  secondBestWinGap: number | null
+  forced: boolean
+  sacrifice: boolean
+  mateBefore: number | null
+  mateAfter: number | null
+  book: boolean
+  precedence:
+    | 'book'
+    | 'forced'
+    | 'engine-best'
+    | 'mate'
+    | 'win-loss'
+    | 'sacrifice'
+    | 'great'
+    | 'opportunity'
+  provisional: boolean
 }
 
 /** Letting go of a forced mate this short counts as a missed win. */
@@ -258,14 +345,31 @@ export function classifyMoves(
     const { san, uci } = moves[i]
 
     let quality: Quality
+    let precedence: ClassificationEvidence['precedence'] = 'win-loss'
+    let provisional = false
+    let mateBeforeEvidence: number | null = null
+    let mateAfterEvidence: number | null = null
+    let sacrifice = false
+    let book = false
+    let forced = false
+    let secondGap: number | null = null
     if (bookRun && isBook(after.fen, i + 1)) {
       quality = 'book'
+      precedence = 'book'
+      book = true
     } else {
       bookRun = false
-      if (legal === 1) quality = 'forced'
-      else if (uci === best) quality = 'best'
-      else if (loss < 0.5) quality = saturatedQuality(before.score, after.score, color)
-      else if (loss < 2) quality = 'excellent'
+      if (legal === 1) {
+        quality = 'forced'
+        precedence = 'forced'
+        forced = true
+      } else if (uci === best) {
+        quality = 'best'
+        precedence = 'engine-best'
+      } else if (loss < 0.5) {
+        quality = saturatedQuality(before.score, after.score, color)
+        precedence = 'win-loss'
+      } else if (loss < 2) quality = 'excellent'
       else if (loss < 5) quality = 'good'
       else if (loss < 10) quality = 'inaccuracy'
       else if (loss < 20) quality = 'mistake'
@@ -275,22 +379,32 @@ export function classifyMoves(
       const opponentErred = prev && (prev.quality === 'mistake' || prev.quality === 'blunder' || prev.quality === 'miss')
       if (opponentErred && (quality === 'inaccuracy' || quality === 'mistake' || quality === 'blunder') && loss >= 8 && winBefore >= 60 && winAfter >= 50) {
         quality = 'miss'
+        precedence = 'opportunity'
       }
 
       // a forced mate let go is a missed win even when the position stays winning; a short one
       // only, as long mates come and go with search depth. Ending up worse than equal stays a blunder
       const mateBefore = before.score.mate !== undefined ? before.score.mate * (color === 'w' ? 1 : -1) : undefined
       const stillMates = after.score.mate !== undefined && moverCp(after.score, color) > 0
+      mateBeforeEvidence = mateBefore ?? null
+      mateAfterEvidence = after.score.mate !== undefined ? after.score.mate * (color === 'w' ? 1 : -1) : null
       if (quality !== 'forced' && uci !== best && mateBefore !== undefined && mateBefore > 0 && mateBefore <= MISSED_MATE_MAX && !stillMates && winAfter >= 50) {
         quality = 'miss'
+        precedence = 'mate'
       }
 
       if (quality === 'best' || quality === 'excellent') {
         const secondWin = second ? pov(winPercent(second.score)) : null
-        if (winAfter >= 50 && winBefore < 97 && loss < 2 && isSacrifice(before.fen, uci)) {
+        if (secondWin !== null) secondGap = winAfter - secondWin
+        sacrifice = isSacrifice(before.fen, uci)
+        if (winAfter >= 50 && winBefore < 97 && loss < 2 && sacrifice) {
           quality = 'brilliant'
+          precedence = 'sacrifice'
+          provisional = before.lines[0]?.depth < 22
         } else if (uci === best && secondWin !== null && winAfter - secondWin >= 15 && winBefore < 90 && legal > 1) {
           quality = 'great'
+          precedence = 'great'
+          provisional = before.lines[0]?.depth < 20
         }
       }
     }
@@ -300,6 +414,7 @@ export function classifyMoves(
       const c = new Chess(before.fen)
       bestSan = playUci(c, best)?.san ?? null
     }
+    const moveAcc = moveAccuracy(winBefore, winAfter)
     out.push({
       ply: i + 1,
       san,
@@ -307,10 +422,23 @@ export function classifyMoves(
       color,
       quality,
       loss,
-      accuracy: moveAccuracy(winBefore, winAfter),
+      accuracy: moveAcc,
       bestUci: best,
       bestSan,
       scoreAfter: after.score,
+      evidence: {
+        winLoss: loss,
+        moveAccuracy: moveAcc,
+        bestUci: best,
+        secondBestWinGap: secondGap,
+        forced,
+        sacrifice,
+        mateBefore: mateBeforeEvidence,
+        mateAfter: mateAfterEvidence,
+        book,
+        precedence,
+        provisional,
+      },
     })
   }
   return out
@@ -333,4 +461,14 @@ export function countQualities(reviews: MoveReview[], color: 'w' | 'b'): Record<
   const c = Object.fromEntries(QUALITY_ORDER.concat('forced').map((q) => [q, 0])) as Record<Quality, number>
   for (const r of reviews) if (r.color === color) c[r.quality]++
   return c
+}
+
+export function previousKeyMomentPly(moves: MoveReview[], ply: number): number | null {
+  const keys = new Set<Quality>(['brilliant', 'great', 'miss', 'mistake', 'blunder'])
+  return [...moves].reverse().find((move) => move.ply < ply && keys.has(move.quality))?.ply ?? null
+}
+
+export function nextKeyMomentPly(moves: MoveReview[], ply: number): number | null {
+  const keys = new Set<Quality>(['brilliant', 'great', 'miss', 'mistake', 'blunder'])
+  return moves.find((move) => move.ply > ply && keys.has(move.quality))?.ply ?? null
 }

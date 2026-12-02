@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { forMover, mateInMoves, normalizeCategory } from './tablebase'
+import { forMover, mateInMoves, normalizeCategory, preferredTablebaseMoves } from './tablebase'
 
 describe('mateInMoves', () => {
   it('counts the move itself for a move list entry', () => {
@@ -22,6 +22,20 @@ describe('normalizeCategory', () => {
     expect(normalizeCategory('syzygy-win')).toBe('win')
     expect(normalizeCategory('syzygy-loss')).toBe('loss')
     expect(forMover(normalizeCategory('syzygy-loss'))).toBe('win')
+  })
+
+  describe('preferredTablebaseMoves', () => {
+    it('puts wins before draws and losses', () => {
+      const result = {
+        category: 'win' as const,
+        moves: [
+          { uci: 'a1a2', san: 'Ra2', category: 'win' as const },
+          { uci: 'a1a3', san: 'Ra3', category: 'draw' as const },
+          { uci: 'a1a4', san: 'Ra4', category: 'loss' as const, dtm: 5 },
+        ],
+      }
+      expect(preferredTablebaseMoves(result).map((move) => move.uci)).toEqual(['a1a4', 'a1a3', 'a1a2'])
+    })
   })
   it('keeps known categories and maps new ones to unknown', () => {
     expect(normalizeCategory('cursed-win')).toBe('cursed-win')

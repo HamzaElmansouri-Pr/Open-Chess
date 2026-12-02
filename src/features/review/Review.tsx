@@ -15,7 +15,7 @@ import { EvalBar, EvalStrip } from '../../board/EvalBar'
 import { QualityIcon, qualityColor } from '../../board/QualityIcon'
 import { EvalGraph } from './EvalGraph'
 import { analyzeGame, getGame, parseGame } from './analyze'
-import { MIN_RATED_MOVES, QUALITY_ORDER, countQualities, estimateRating, repetitionDraws, retryAccepted, terminalScore, winPercent, type MoveReview, type Quality } from './classify'
+import { MIN_RATED_MOVES, QUALITY_ORDER, countQualities, estimateRating, repetitionDraws, retryAccepted, terminalScore, winPercent, previousKeyMomentPly, nextKeyMomentPly, type MoveReview, type Quality, type PhaseAccuracy } from './classify'
 import { moveNumberLabel } from './moveNumber'
 import { capturedPieces, playUci, uciLineToSan } from '../../chess/util'
 import { playMoveSound, play } from '../../chess/sounds'
@@ -29,9 +29,51 @@ import { playerName } from '../play/playerName'
 import { fmtDecimal, localDay } from '../../i18n/format'
 import { put } from '../../db/db'
 import { saveTextFile } from '../../ui/files'
-import { annotatedPgn } from './pgnExport'
+import { annotatedPgn, annotatedVariationsPgn } from './pgnExport'
 import { aboutReply, bestLineAt, explainPly, positionScore, type Explanation, type StoredReview } from './explain'
 import { playLine } from './line'
+import { engineProfile } from '../../engine/profiles'
+import { askOllama } from '../../coaching/ollama'
+import { analysisCacheKey, getCachedAnalysis, setCachedAnalysis } from '../../engine/analysisCache'
+import {
+  appendVariationMove,
+  branchMoveHistory,
+  createBranch,
+  createVariationTree,
+  currentNode,
+  cursorFor,
+  deleteVariation,
+  fenAtCursor,
+  redoVariation,
+  renameVariation,
+  setVariationCursor,
+  undoVariation,
+  updateVariationMove,
+  type VariationMove,
+  type VariationTree,
+} from './variations'
+import {
+  evaluateAlternativeComparison,
+  originalContextFromReview,
+  toPositionEval,
+  type AlternativeComparisonData,
+  type OriginalMoveContext,
+} from './whatIf'
+import {
+  answerCoachingQuestion,
+  detectCoachingTopic,
+  type CoachingResponse,
+  type CoachingTopic,
+  type SuggestedMove,
+} from './whatIfCoach'
+import {
+  AlternativeComparisonPanel,
+  ENGINE_DIFFICULTY_OPTIONS,
+  EngineOpponentControls,
+  InteractiveCoachingPanel,
+  VariationTreePanel,
+  type EngineDifficulty,
+} from './WhatIfPanel'
 
 type Mode = 'summary' | 'moves'
 
@@ -40,15 +82,22 @@ export default function Review() {
   const { t } = useTranslation()
   const nav = useNavigate()
   const depth = useSettings((s) => s.reviewDepth)
+  const engineProfileChoice = useSettings((s) => s.engineProfile)
+  const reviewMovetime = useSettings((s) => s.reviewMovetime)
+  const reviewMultipv = useSettings((s) => s.reviewMultipv)
+  const engineHashMb = useSettings((s) => s.engineHashMb)
   const [game, setGame] = useState<GameRow | null | undefined>(undefined)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [engineFailed, setEngineFailed] = useState(false)
+  const analysisSignal = useRef<{ cancelled: boolean } | null>(null)
   // ?ply=N opens the moves view on that move
   const [search] = useSearchParams()
   const startPly = Math.max(0, Math.floor(Number(search.get('ply')) || 0))
   const [mode, setMode] = useState<Mode>(startPly ? 'moves' : 'summary')
   const [ply, setPly] = useState(startPly)
-  const [orientation, setOrientation] = useState<'white' | 'black'>('white')
+  const [orientation, setOrientation] = useState<'white' | 'black'>(() => {
+    try { return localStorage.getItem('oc-review-orientation') === 'black' ? 'black' : 'white' } catch { return 'white' }
+  })
   const [variation, setVariation] = useState<{ fen: string; lastMove: [string, string]; quality?: Quality } | null>(null)
   const [retry, setRetry] = useState<null | 'waiting' | 'wrong' | 'right'>(null)
   // engine line whose first move is drawn on the board
@@ -56,20 +105,58 @@ export default function Review() {
   // moves of that line played out on the board ("show follow-up")
   const [lineStep, setLineStep] = useState(0)
   const [videoOpen, setVideoOpen] = useState(false)
+  const [explorationEnabled, setExplorationEnabled] = useState(false)
+  const [exploreMode, setExploreMode] = useState<'manual' | 'engine'>('manual')
+  const [userPlayColor, setUserPlayColor] = useState<'w' | 'b'>('w')
+  const [engineDifficulty, setEngineDifficulty] = useState<EngineDifficulty>('club')
+  const [engineAuto, setEngineAuto] = useState(true)
+  const [engineThinking, setEngineThinking] = useState(false)
+  const [variationTree, setVariationTree] = useState<VariationTree>(createVariationTree())
+  const [explorationFen, setExplorationFen] = useState('')
+  const [explorationComparison, setExplorationComparison] = useState<AlternativeComparisonData | null>(null)
+  const [coachBusy, setCoachBusy] = useState(false)
+  const [coachResponse, setCoachResponse] = useState<CoachingResponse | null>(null)
+  const exploreGen = useRef(0)
+  const variationsLoadedId = useRef<string | null>(null)
+  const ollamaEnabled = useSettings((s) => s.ollamaEnabled)
+  const ollamaUrl = useSettings((s) => s.ollamaUrl)
+  const ollamaModel = useSettings((s) => s.ollamaModel)
+  const coachingDifficulty = useSettings((s) => s.coachingDifficulty)
   // set each render while a line is picked: the board keys step through it instead of the game
   const lineKeys = useRef<((p: number) => boolean) | null>(null)
+  const engineColor: 'w' | 'b' = userPlayColor === 'w' ? 'b' : 'w'
 
   useEffect(() => {
     let alive = true
+    variationsLoadedId.current = null
     void getGame(id).then((g) => {
       if (!alive) return
       setGame(g ?? null)
-      if (g?.userColor === 'b') setOrientation('black')
+      variationsLoadedId.current = g?.id ?? null
+      if (g?.userColor) setUserPlayColor(g.userColor)
+      if (g?.review?.variations) setVariationTree(g.review.variations)
+      else setVariationTree(createVariationTree())
+      setExplorationComparison(null)
+      setCoachResponse(null)
     })
     return () => {
       alive = false
     }
   }, [id])
+
+  useEffect(() => {
+    if (!game?.review || variationsLoadedId.current !== game.id) return
+    if (game.review.variations === variationTree) return
+    void put<GameRow>('games', { ...game, review: { ...game.review, variations: variationTree } })
+  }, [variationTree, game])
+
+  useEffect(
+    () => () => {
+      exploreGen.current++
+      sharedEngine().stop()
+    },
+    [],
+  )
 
   const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // bumped whenever the retry is abandoned, so a pending engine check or reset timer is dropped
@@ -84,9 +171,17 @@ export default function Review() {
   useEffect(() => {
     if (!game || game.review) return
     const signal = { cancelled: false }
+    analysisSignal.current = signal
+    const profile = engineProfile(engineProfileChoice, {
+      depth,
+      movetime: reviewMovetime,
+      multipv: reviewMultipv,
+      hashMb: engineHashMb,
+    })
+    const analysisDepth = profile.depth
     setProgress({ done: 0, total: 1 })
     setEngineFailed(false)
-    analyzeGame(game, depth, (done, total) => setProgress({ done, total }), signal).then(
+    analyzeGame(game, analysisDepth, (done, total) => setProgress({ done, total }), signal, profile).then(
       (review) => {
         if (review && !signal.cancelled) {
           setGame({ ...game, review })
@@ -97,9 +192,10 @@ export default function Review() {
     )
     return () => {
       signal.cancelled = true
+      if (analysisSignal.current === signal) analysisSignal.current = null
       sharedEngine().stop()
     }
-  }, [game, depth])
+  }, [game, depth, engineProfileChoice, reviewMovetime, reviewMultipv, engineHashMb])
 
   const parsed = useMemo(() => (game ? parseGame(game.pgn) : null), [game])
   const sans = useMemo(() => parsed?.moves.map((m) => m.san) ?? [], [parsed])
@@ -118,7 +214,10 @@ export default function Review() {
   const exportPgn = () => {
     if (!game) return
     const name = `${game.white}-${game.black}-${localDay(game.date)}`.replace(/[^\w-]+/g, '_')
-    void saveTextFile(`${name}.pgn`, annotatedPgn(game, (q) => t(`review.q.${q}`)), 'application/x-chess-pgn').catch(() => {})
+    const text = variationTree.nodes.some((node) => node.parentId && node.moves.length)
+      ? annotatedVariationsPgn(game, variationTree, (q) => t(`review.q.${q}`))
+      : annotatedPgn(game, (q) => t(`review.q.${q}`))
+    void saveTextFile(`${name}-with-variations.pgn`, text, 'application/x-chess-pgn').catch(() => {})
   }
 
   const reanalyze = async () => {
@@ -129,10 +228,23 @@ export default function Review() {
     setGame(fresh)
   }
 
+  const cancelExploreSearch = useCallback(() => {
+    exploreGen.current++
+    setEngineThinking(false)
+    sharedEngine().stop()
+  }, [])
+
   const goto = useCallback(
     (p: number) => {
       if (!parsed) return
       const next = Math.max(0, Math.min(total, p))
+      cancelExploreSearch()
+      setExplorationFen(parsed.fens[next])
+      setVariationTree((tree) => tree.activeNodeId === 'main'
+        ? tree
+        : { ...tree, activeNodeId: 'main', cursor: { ...tree.cursor, main: next } })
+      setExplorationComparison(null)
+      setCoachResponse(null)
       cancelRetry()
       setVariation(null)
       setRetry(null)
@@ -147,8 +259,16 @@ export default function Review() {
         return next
       })
     },
-    [parsed, total, cancelRetry],
+    [parsed, total, cancelRetry, cancelExploreSearch],
   )
+
+  const flipBoard = useCallback(() => {
+    setOrientation((current) => {
+      const next = current === 'white' ? 'black' : 'white'
+      try { localStorage.setItem('oc-review-orientation', next) } catch { /* private mode */ }
+      return next
+    })
+  }, [])
 
   // why the viewed move was bad; the line after it starts with the opponent's reply
   const { why, replyLine } = useMemo(() => {
@@ -157,7 +277,7 @@ export default function Review() {
   }, [review, parsed, ply])
 
   const keyGoto = useCallback((p: number) => lineKeys.current?.(p) || goto(p), [goto])
-  useBoardKeys({ ply, total, goto: keyGoto, flip: () => setOrientation((o) => (o === 'white' ? 'black' : 'white')) })
+  useBoardKeys({ ply, total, goto: keyGoto, flip: flipBoard })
 
   // a ?ply past the end of the game lands on its last move
   useEffect(() => {
@@ -176,16 +296,21 @@ export default function Review() {
       </div>
     )
 
+  const activeVarNode = explorationEnabled && variationTree.activeNodeId !== 'main' ? currentNode(variationTree) : undefined
+  const activeVarCursor = activeVarNode ? cursorFor(variationTree, activeVarNode.id) : 0
+  const activeVarMove = activeVarNode && activeVarCursor > 0 ? activeVarNode.moves[activeVarCursor - 1] : undefined
+  const engineLinesBaseFen = activeVarMove ? activeVarMove.fenAfter : (activeVarNode ? activeVarNode.startFen : parsed.fens[ply])
+
   const current: MoveReview | undefined = review && ply > 0 ? review.moves[ply - 1] : undefined
-  const positionLines = mode === 'moves' && !variation && !retry ? review?.lines?.[ply] : undefined
+  const positionLines = mode === 'moves' && !variation && !retry ? (activeVarMove ? activeVarMove.lines : review?.lines?.[ply]) : undefined
   const pickedLine = lineArrow !== null ? positionLines?.[lineArrow] : undefined
-  const lineView = pickedLine && lineStep > 0 ? playLine(parsed.fens[ply], pickedLine.pv, lineStep) : null
-  const lineLength = pickedLine ? playLine(parsed.fens[ply], pickedLine.pv, pickedLine.pv.length).played : 0
+  const lineView = pickedLine && lineStep > 0 ? playLine(engineLinesBaseFen, pickedLine.pv, lineStep) : null
+  const lineLength = pickedLine ? playLine(engineLinesBaseFen, pickedLine.pv, pickedLine.pv.length).played : 0
   const stepLine = (d: number) => {
     const next = Math.max(0, Math.min(lineLength, lineStep + d))
     if (next === lineStep || !pickedLine) return
     if (next > lineStep) {
-      const m = playLine(parsed.fens[ply], pickedLine.pv, next).last
+      const m = playLine(engineLinesBaseFen, pickedLine.pv, next).last
       if (m) playMoveSound(m)
     }
     setLineStep(next)
@@ -201,19 +326,36 @@ export default function Review() {
         return true
       }
     : null
-  const fen = variation?.fen ?? lineView?.fen ?? (retry ? parsed.fens[ply - 1] : parsed.fens[ply])
-  const lastMove: [string, string] | null = variation
-    ? variation.lastMove
-    : lineView?.last
-      ? [lineView.last.from, lineView.last.to]
-      : retry
-      ? ply > 1
-        ? [parsed.moves[ply - 2].from, parsed.moves[ply - 2].to]
+
+  const fen = lineView?.fen ?? (explorationEnabled
+    ? (activeVarNode ? (fenAtCursor(variationTree) || parsed.fens[ply]) : (explorationFen || parsed.fens[ply]))
+    : (variation?.fen ?? (retry ? parsed.fens[ply - 1] : parsed.fens[ply])))
+  const lastMove: [string, string] | null = lineView?.last
+    ? [lineView.last.from, lineView.last.to]
+    : activeVarMove
+    ? [activeVarMove.uci.slice(0, 2), activeVarMove.uci.slice(2, 4)]
+    : activeVarNode
+      ? activeVarNode.parentId === 'main' && activeVarNode.branchAtPly > 0 && parsed.moves[activeVarNode.branchAtPly - 1]
+        ? [parsed.moves[activeVarNode.branchAtPly - 1].from, parsed.moves[activeVarNode.branchAtPly - 1].to]
         : null
-      : ply > 0
-        ? [parsed.moves[ply - 1].from, parsed.moves[ply - 1].to]
-        : null
-  const score: Score | undefined = current ? current.scoreAfter : review ? positionScore(review, 0) : undefined
+      : variation
+        ? variation.lastMove
+        : retry
+          ? ply > 1
+            ? [parsed.moves[ply - 2].from, parsed.moves[ply - 2].to]
+            : null
+          : ply > 0
+            ? [parsed.moves[ply - 1].from, parsed.moves[ply - 1].to]
+            : null
+  const score: Score | undefined = activeVarMove?.scoreAfter
+    ? activeVarMove.scoreAfter
+    : activeVarMove?.scoreBefore
+      ? activeVarMove.scoreBefore
+      : current
+        ? current.scoreAfter
+        : review
+          ? positionScore(review, 0)
+          : undefined
 
   // the reply the explanation is about, drawn in red next to the green best move
   const threat = why && aboutReply(why) ? replyLine?.[0] : undefined
@@ -223,22 +365,35 @@ export default function Review() {
   const pickedUci = pickedLine?.pv[lineStep]
   const shapes: DrawShape[] = pickedUci
     ? [{ orig: pickedUci.slice(0, 2) as never, dest: pickedUci.slice(2, 4) as never, brush: 'paleBlue' }]
-    : showArrow
+    : activeVarMove
       ? [
-          { orig: current!.bestUci!.slice(0, 2) as never, dest: current!.bestUci!.slice(2, 4) as never, brush: 'green' },
-          ...(threat ? [{ orig: threat.slice(0, 2) as never, dest: threat.slice(2, 4) as never, brush: 'red' }] : []),
+          ...(activeVarMove.bestUci && activeVarMove.bestUci !== activeVarMove.uci
+            ? [{ orig: activeVarMove.bestUci.slice(0, 2) as never, dest: activeVarMove.bestUci.slice(2, 4) as never, brush: 'green' as const }]
+            : []),
+          ...(activeVarMove.replyUci
+            ? [{ orig: activeVarMove.replyUci.slice(0, 2) as never, dest: activeVarMove.replyUci.slice(2, 4) as never, brush: 'red' as const }]
+            : []),
         ]
-      : []
+      : showArrow
+        ? [
+            { orig: current!.bestUci!.slice(0, 2) as never, dest: current!.bestUci!.slice(2, 4) as never, brush: 'green' },
+            ...(threat ? [{ orig: threat.slice(0, 2) as never, dest: threat.slice(2, 4) as never, brush: 'red' }] : []),
+          ]
+        : []
   const badge =
     mode === 'moves' && !retry
-      ? variation
-        ? variation.quality && { square: variation.lastMove[1], quality: variation.quality }
-        : !lineView && current && { square: parsed.moves[ply - 1].to, quality: current.quality }
+      ? activeVarMove
+        ? activeVarMove.quality ? { square: activeVarMove.uci.slice(2, 4), quality: activeVarMove.quality } : null
+        : activeVarNode
+          ? null
+          : variation
+            ? variation.quality && { square: variation.lastMove[1], quality: variation.quality }
+            : !lineView && current && { square: parsed.moves[ply - 1].to, quality: current.quality }
       : null
 
   const h = parsed.headers
   const result = (h.Result ?? game.result) as '1-0' | '0-1' | '1/2-1/2' | '*'
-  const outcome = ply === total && !variation && !retry && !lineView && result !== '*' ? { result, reason: endReason(h.Termination, fen) } : null
+  const outcome = !activeVarNode && ply === total && !variation && !retry && !lineView && result !== '*' ? { result, reason: endReason(h.Termination, fen) } : null
 
   const cap = capturedPieces(fen, parsed.startFen)
   const bot = game.botId ? botById(game.botId) : undefined
@@ -277,6 +432,430 @@ export default function Review() {
     setLineStep(0)
     setVariation(null)
     setRetry('waiting')
+  }
+
+  const buildComparisonFromTree = (tree: VariationTree): AlternativeComparisonData | null => {
+    const node = currentNode(tree)
+    if (node.id === 'main') return null
+    const cur = cursorFor(tree, node.id)
+    if (cur <= 0) return null
+    const mv = node.moves[cur - 1]
+    if (!mv?.scoreAfter) return null
+    const orig = cur === 1 && node.parentId === 'main'
+      ? originalContextFromReview(parsed.moves[node.branchAtPly], review?.moves[node.branchAtPly])
+      : undefined
+    const beforeEval = toPositionEval(mv.fenBefore, mv.beforeLines ?? [], mv.scoreBefore ?? { cp: 0 })
+    const afterEval = toPositionEval(mv.fenAfter, mv.lines ?? [], mv.scoreAfter)
+    return evaluateAlternativeComparison({
+      fenBefore: mv.fenBefore,
+      alternativeUci: mv.uci,
+      beforeEval,
+      afterEval,
+      original: orig,
+      provisional: mv.provisional,
+      depth: mv.depth ?? mv.lines?.[0]?.depth ?? 0,
+    })
+  }
+
+  const syncVariationView = (nextTree: VariationTree) => {
+    cancelExploreSearch()
+    setVariationTree(nextTree)
+    const nextFen = nextTree.activeNodeId === 'main' ? parsed.fens[ply] : (fenAtCursor(nextTree) || parsed.fens[ply])
+    setExplorationFen(nextFen)
+    setExplorationComparison(buildComparisonFromTree(nextTree))
+    setCoachResponse(null)
+  }
+
+  const saveVariationsNow = async () => {
+    if (!game?.review) return
+    const saved = await put<GameRow>('games', { ...game, review: { ...game.review, variations: variationTree } })
+    setGame(saved)
+    toast(t('review.variationsSaved'))
+  }
+
+  const executeEngineReply = async (
+    targetFen: string,
+    targetTree: VariationTree,
+    gen: number,
+  ) => {
+    const chess = new Chess(targetFen)
+    if (chess.isGameOver() || chess.turn() !== engineColor) return
+    setEngineThinking(true)
+    try {
+      let branchTree = targetTree
+      let branchId = branchTree.activeNodeId
+      if (branchId === 'main') {
+        branchTree = createBranch(branchTree, 'main', targetFen, ply, `Engine ${branchTree.nodes.length}`)
+        branchId = branchTree.activeNodeId
+        setVariationTree(branchTree)
+      } else if (cursorFor(branchTree, branchId) < currentNode(branchTree).moves.length) {
+        const active = currentNode(branchTree)
+        const cur = cursorFor(branchTree, branchId)
+        branchTree = createBranch(branchTree, branchId, targetFen, active.branchAtPly + cur, `Engine ${branchTree.nodes.length}`)
+        branchId = branchTree.activeNodeId
+        setVariationTree(branchTree)
+      }
+
+      const diffCfg = ENGINE_DIFFICULTY_OPTIONS[engineDifficulty]
+      const moveIdxBefore = cursorFor(branchTree, branchId)
+      const histMoves = branchMoveHistory(branchTree, branchId, moveIdxBefore, parsed.moves.map((m) => m.uci))
+      const result = await sharedEngine().search(targetFen, {
+        depth: diffCfg.depth,
+        movetime: diffCfg.movetime,
+        multipv: 1,
+        elo: diffCfg.elo,
+        skill: diffCfg.skill,
+        history: { startFen: parsed.startFen, moves: histMoves },
+      })
+      if (gen !== exploreGen.current) return
+      const best = result.lines[0]?.pv[0] ?? result.bestmove
+      if (!best) return
+      const engineChess = new Chess(targetFen)
+      const engineMove = playUci(engineChess, best)
+      if (!engineMove) return
+      const engineAfter = engineChess.fen()
+
+      // Evaluate resulting position quickly if not terminal so the eval bar stays accurate
+      let afterLines = result.lines
+      let afterScore = result.lines[0]?.score
+      const term = terminalScore(engineAfter)
+      if (term) {
+        afterScore = term
+        afterLines = []
+      } else if (!new Chess(engineAfter).isGameOver()) {
+        const evalRes = await sharedEngine().search(engineAfter, {
+          depth: Math.max(8, diffCfg.depth),
+          movetime: 350,
+          multipv: 2,
+          history: { startFen: parsed.startFen, moves: [...histMoves, best] },
+        })
+        if (gen !== exploreGen.current) return
+        if (evalRes.lines.length) {
+          afterLines = evalRes.lines
+          afterScore = evalRes.lines[0].score
+        }
+      }
+
+      const engineVarMove: VariationMove = {
+        uci: best,
+        san: engineMove.san,
+        fenBefore: targetFen,
+        fenAfter: engineAfter,
+        scoreBefore: result.lines[0]?.score,
+        scoreAfter: afterScore,
+        lines: afterLines,
+        beforeLines: result.lines,
+        replyUci: afterLines[0]?.pv[0] ?? null,
+        replySan: afterLines[0]?.pv[0] ? uciLineToSan(engineAfter, [afterLines[0].pv[0]], 1)[0] ?? null : null,
+        depth: result.depth,
+        isEngineReply: true,
+        provisional: false,
+      }
+      setVariationTree((tree) => appendVariationMove(tree, branchId, engineVarMove))
+      setExplorationFen(engineAfter)
+      playMoveSound(engineMove)
+    } catch {
+      // Engine opponent failure leaves the current user move intact.
+    } finally {
+      if (gen === exploreGen.current) setEngineThinking(false)
+    }
+  }
+
+  const onExploreMove = async (from: string, to: string, promotion?: string, treeOverride?: VariationTree) => {
+    if (mode !== 'moves' || retry === 'waiting') return
+    const baseTree = treeOverride ?? variationTree
+    const activeBeforeMove = (explorationEnabled || treeOverride)
+      ? currentNode(baseTree)
+      : { id: 'main', name: 'Main line', parentId: null, branchAtPly: 0, startFen: '', moves: [] }
+    const beforeFen = (explorationEnabled || treeOverride)
+      ? (activeBeforeMove.id === 'main' ? (lineView?.fen || explorationFen || parsed.fens[ply]) : fenAtCursor(baseTree))
+      : (lineView?.fen || parsed.fens[ply])
+    const chess = new Chess(beforeFen)
+    const move = playUci(chess, from + to + (promotion ?? ''))
+    if (!move) return
+    const uci = move.from + move.to + (move.promotion ?? '')
+    const afterFen = chess.fen()
+
+    setExplorationEnabled(true)
+    cancelRetry()
+    setRetry(null)
+    setVariation(null)
+    setLineArrow(null)
+    setLineStep(0)
+    setCoachResponse(null)
+    const gen = ++exploreGen.current
+    setEngineThinking(false)
+    sharedEngine().stop()
+
+    let nextTree = baseTree
+    const active = currentNode(nextTree)
+    const curAtStart = cursorFor(nextTree, active.id)
+    let origContext: OriginalMoveContext | undefined
+
+    if (active.id === 'main') {
+      origContext = originalContextFromReview(parsed.moves[ply], review?.moves[ply])
+      const existingBranch = nextTree.nodes.find(
+        (n) => n.parentId === 'main' && n.branchAtPly === ply && n.moves[0]?.uci === uci,
+      )
+      if (existingBranch) {
+        nextTree = setVariationCursor(nextTree, existingBranch.id, 1)
+      } else {
+        nextTree = createBranch(nextTree, 'main', beforeFen, ply, `Alternative ${nextTree.nodes.length}`)
+      }
+    } else if (curAtStart < active.moves.length) {
+      if (active.moves[curAtStart]?.uci === uci) {
+        nextTree = setVariationCursor(nextTree, active.id, curAtStart + 1)
+      } else {
+        const replaced = active.moves[curAtStart]
+        origContext = replaced
+          ? {
+              san: replaced.san,
+              uci: replaced.uci,
+              quality: replaced.quality,
+              loss: replaced.winLoss,
+              scoreAfter: replaced.scoreAfter,
+              bestUci: replaced.bestUci,
+              bestSan: replaced.bestSan,
+            }
+          : undefined
+        nextTree = createBranch(nextTree, active.id, beforeFen, active.branchAtPly + curAtStart, `Line ${nextTree.nodes.length}`)
+      }
+    }
+
+    const activeId = nextTree.activeNodeId
+    const existingMove = currentNode(nextTree).moves[cursorFor(nextTree, activeId) - 1]
+    const reusedExisting = existingMove && existingMove.uci === uci && cursorFor(nextTree, activeId) > 0
+
+    let moveIndex = cursorFor(nextTree, activeId) - 1
+    if (!reusedExisting) {
+      const preliminary: VariationMove = {
+        uci,
+        san: move.san,
+        fenBefore: beforeFen,
+        fenAfter: afterFen,
+        provisional: true,
+      }
+      nextTree = appendVariationMove(nextTree, activeId, preliminary)
+      moveIndex = cursorFor(nextTree, activeId) - 1
+    }
+
+    setVariationTree(nextTree)
+    setExplorationFen(afterFen)
+    playMoveSound(move)
+
+    if (reusedExisting && existingMove.scoreAfter && !existingMove.provisional) {
+      setExplorationComparison(buildComparisonFromTree(nextTree))
+      if (exploreMode === 'engine' && engineAuto && chess.turn() === engineColor) {
+        void executeEngineReply(afterFen, nextTree, gen)
+      }
+      return
+    }
+
+    const histMoves = branchMoveHistory(nextTree, activeId, moveIndex + 1, parsed.moves.map((m) => m.uci))
+    const beforeHist = histMoves.slice(0, -1)
+
+    // Reuse existing review/previous variation eval for beforeFen when available
+    let beforeEval = toPositionEval(beforeFen, [])
+    let hasBeforeEval = false
+    if (active.id === 'main' && review && !lineView) {
+      const storedLines = review.lines?.[ply] ?? []
+      beforeEval = toPositionEval(beforeFen, storedLines, positionScore(review, ply))
+      hasBeforeEval = storedLines.length > 0 || Boolean(review.moves[ply]?.bestUci)
+    } else if (curAtStart > 0 && active.moves[curAtStart - 1]?.scoreAfter) {
+      const prevMv = active.moves[curAtStart - 1]
+      beforeEval = toPositionEval(beforeFen, prevMv.lines ?? [], prevMv.scoreAfter!)
+      hasBeforeEval = (prevMv.lines?.length ?? 0) > 0
+    }
+
+    if (!hasBeforeEval && !new Chess(beforeFen).isGameOver()) {
+      const beforeKey = analysisCacheKey({
+        fen: beforeFen,
+        startFen: parsed.startFen,
+        moves: beforeHist,
+        depth: 14,
+        multipv: 3,
+        hashMb: engineHashMb,
+      })
+      const cachedBefore = await getCachedAnalysis(beforeKey)
+      if (gen !== exploreGen.current) return
+      if (cachedBefore) {
+        beforeEval = cachedBefore
+        hasBeforeEval = true
+      } else {
+        try {
+          const beforeRes = await sharedEngine().search(beforeFen, {
+            depth: 12,
+            movetime: 400,
+            multipv: 3,
+            hashMb: engineHashMb,
+            history: { startFen: parsed.startFen, moves: beforeHist },
+          })
+          if (gen !== exploreGen.current) return
+          beforeEval = toPositionEval(beforeFen, beforeRes.lines)
+          hasBeforeEval = beforeRes.lines.length > 0
+          if (hasBeforeEval) void setCachedAnalysis(beforeKey, beforeEval)
+        } catch {
+          if (gen !== exploreGen.current) return
+        }
+      }
+    }
+
+    const showPreliminary = (afterEval: ReturnType<typeof toPositionEval>, searchDepth: number, provisional: boolean) => {
+      const comp = evaluateAlternativeComparison({
+        fenBefore: beforeFen,
+        alternativeUci: uci,
+        beforeEval,
+        afterEval,
+        original: origContext,
+        provisional,
+        depth: searchDepth,
+      })
+      if (!comp) return
+      setExplorationComparison(comp)
+      setVariationTree((tree) =>
+        updateVariationMove(tree, activeId, moveIndex, {
+          scoreBefore: comp.scoreBefore,
+          scoreAfter: comp.scoreAfter,
+          lines: afterEval.lines,
+          beforeLines: beforeEval.lines,
+          quality: comp.alternativeQuality,
+          winLoss: comp.alternativeLoss,
+          bestUci: comp.bestUci,
+          bestSan: comp.bestSan,
+          replyUci: comp.opponentBestReplyUci,
+          replySan: comp.opponentBestReplySan,
+          depth: searchDepth,
+          provisional,
+        }),
+      )
+    }
+
+    // Immediate preliminary feedback (terminal or baseline before search completes)
+    const term = terminalScore(afterFen)
+    if (term) {
+      showPreliminary(toPositionEval(afterFen, [], term), 0, false)
+      return
+    }
+    showPreliminary(toPositionEval(afterFen, [], beforeEval.score), 0, true)
+
+    const shouldAutoReply = exploreMode === 'engine' && engineAuto && chess.turn() === engineColor
+    const targetDepth = shouldAutoReply ? 10 : Math.max(16, engineProfile(engineProfileChoice, { depth }).depth)
+    const targetMovetime = shouldAutoReply ? 300 : 1100
+    let lastUiPublish = 0
+
+    try {
+      const afterKey = analysisCacheKey({
+        fen: afterFen,
+        startFen: parsed.startFen,
+        moves: histMoves,
+        depth: targetDepth,
+        multipv: 3,
+        hashMb: engineHashMb,
+      })
+      const cachedAfter = await getCachedAnalysis(afterKey)
+      if (gen !== exploreGen.current) return
+      if (cachedAfter) {
+        showPreliminary(cachedAfter, cachedAfter.lines[0]?.depth ?? targetDepth, false)
+      } else {
+        const res = await sharedEngine().search(afterFen, {
+          depth: targetDepth,
+          movetime: targetMovetime,
+          multipv: 3,
+          hashMb: engineHashMb,
+          history: { startFen: parsed.startFen, moves: histMoves },
+          onInfo: (lines, d) => {
+            if (gen !== exploreGen.current) return
+            const now = Date.now()
+            if (d >= 5 && now - lastUiPublish >= 120) {
+              lastUiPublish = now
+              showPreliminary(toPositionEval(afterFen, lines), d, true)
+            }
+          },
+        })
+        if (gen !== exploreGen.current) return
+        const finalEval = toPositionEval(afterFen, res.lines, beforeEval.score)
+        const finalized = !shouldAutoReply
+        showPreliminary(finalEval, res.depth || targetDepth, !finalized)
+        if (res.lines.length && finalized) {
+          void setCachedAnalysis(afterKey, finalEval)
+        }
+      }
+    } catch {
+      if (gen !== exploreGen.current) return
+    }
+
+    if (shouldAutoReply && gen === exploreGen.current) {
+      await executeEngineReply(afterFen, nextTree, gen)
+    }
+  }
+
+  const handleAskCoaching = async (topic: CoachingTopic, customText?: string) => {
+    if (coachBusy) return
+    setCoachBusy(true)
+    try {
+      const currentLines = activeVarMove?.lines ?? (variationTree.activeNodeId === 'main' ? review?.lines?.[ply] : undefined) ?? []
+      const beforeLines = activeVarMove?.beforeLines ?? (variationTree.activeNodeId === 'main' ? review?.lines?.[ply] : undefined)
+      const res = await answerCoachingQuestion({
+        topic,
+        fen,
+        lines: currentLines,
+        beforeLines,
+        comparison: explorationComparison,
+        search: (targetFen, multipv = 3) => sharedEngine().search(targetFen, { depth: 12, movetime: 450, multipv }),
+        t,
+      })
+
+      if (ollamaEnabled && ollamaModel.trim()) {
+        try {
+          const chess = new Chess(fen)
+          const legalMoves = chess.moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? ''))
+          const topLine = currentLines[0]
+          const bestUci = topLine?.pv[0] ?? current?.bestUci ?? null
+          const bestSan = bestUci ? uciLineToSan(fen, [bestUci], 1)[0] ?? null : current?.bestSan ?? null
+          const llm = await askOllama(ollamaUrl, ollamaModel, {
+            fen,
+            sideToMove: chess.turn(),
+            actualMove: activeVarMove?.uci ?? current?.uci ?? null,
+            bestMove: bestUci,
+            bestSan,
+            score: formatScore(topLine?.score ?? score ?? { cp: 0 }),
+            principalVariation: topLine?.pv.slice(0, 6) ?? [],
+            legalMoves,
+            rating: null,
+            difficulty: coachingDifficulty,
+            deterministicExplanation: res.answer,
+            question: customText ?? t(`review.coach.q.${topic}`),
+          })
+          const verifiedSuggested = llm.moves.map((uci) => ({
+            uci,
+            san: uciLineToSan(fen, [uci], 1)[0] ?? uci,
+          }))
+          setCoachResponse({
+            ...res,
+            answer: llm.message,
+            suggestedMoves: verifiedSuggested.length ? verifiedSuggested : res.suggestedMoves,
+          })
+          return
+        } catch {
+          // Graceful deterministic fallback when Ollama is offline or invalid
+        }
+      }
+      setCoachResponse(res)
+    } finally {
+      setCoachBusy(false)
+    }
+  }
+
+  const handleApplySuggestedMove = (move: SuggestedMove) => {
+    const from = move.uci.slice(0, 2)
+    const to = move.uci.slice(2, 4)
+    const promo = move.uci.slice(4) || undefined
+    if (move.fromBefore && variationTree.activeNodeId !== 'main') {
+      const undone = undoVariation(variationTree)
+      void onExploreMove(from, to, promo, undone)
+      return
+    }
+    void onExploreMove(from, to, promo)
   }
 
   const onRetryMove = async (from: string, to: string, promotion?: string) => {
@@ -344,8 +923,14 @@ export default function Review() {
           shapes={shapes}
           badge={badge || null}
           outcome={outcome}
-          movable={retry === 'waiting' && current ? (current.color === 'w' ? 'white' : 'black') : 'none'}
-          onMove={onRetryMove}
+          movable={mode === 'moves' && review
+            ? (retry === 'waiting' && current
+              ? (current.color === 'w' ? 'white' : 'black')
+              : explorationEnabled && exploreMode === 'engine' && engineAuto && fen.split(' ')[1] === engineColor
+                ? 'none'
+                : 'both')
+            : 'none'}
+          onMove={retry === 'waiting' ? onRetryMove : onExploreMove}
         />
       }
       side={
@@ -355,7 +940,7 @@ export default function Review() {
             <h1 className="text-[17px] font-extrabold">{t('review.title')}</h1>
             <button
               className="btn btn-ghost btn-icon ml-auto -mr-2"
-              onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+              onClick={flipBoard}
               aria-label={t('common.flip')}
             >
               <ArrowsDownUp size={20} weight="bold" />
@@ -363,7 +948,15 @@ export default function Review() {
           </div>
 
           {!review ? (
-            <Analyzing progress={progress} failed={engineFailed} />
+            <Analyzing
+              progress={progress}
+              failed={engineFailed}
+              onCancel={() => {
+                if (analysisSignal.current) analysisSignal.current.cancelled = true
+                sharedEngine().stop()
+                setProgress(null)
+              }}
+            />
           ) : mode === 'summary' ? (
             <Summary
               game={game}
@@ -371,6 +964,7 @@ export default function Review() {
               blackName={blackName}
               moves={review.moves}
               accuracy={review.accuracy}
+              phaseAccuracy={review.phaseAccuracy}
               userColor={userColor}
               onStart={() => {
                 setMode('moves')
@@ -392,17 +986,141 @@ export default function Review() {
             <>
               <Coach
                 move={current}
+                fen={parsed.fens[ply]}
+                principalVariation={replyLine?.slice(0, 8) ?? []}
                 why={why}
                 retry={retry}
                 variation={!!variation && !retry}
                 onBest={showBest}
                 onRetry={retryable ? startRetry : undefined}
               />
+              <div className="border-b border-line p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    className={`btn ${explorationEnabled ? 'btn-primary' : ''}`}
+                    onClick={() => {
+                      if (explorationEnabled) {
+                        cancelExploreSearch()
+                        setExplorationEnabled(false)
+                        setExplorationFen(parsed.fens[ply])
+                        setVariationTree((tree) => ({ ...tree, activeNodeId: 'main', cursor: { ...tree.cursor, main: ply } }))
+                        setExplorationComparison(null)
+                        setCoachResponse(null)
+                      } else {
+                        setExplorationEnabled(true)
+                        setExplorationFen(parsed.fens[ply])
+                      }
+                    }}
+                  >
+                    {explorationEnabled ? t('review.whatIfOff') : t('review.whatIf')}
+                  </button>
+                  {explorationEnabled && (
+                    <>
+                      <button
+                        className={`btn btn-ghost px-2 ${exploreMode === 'manual' ? 'bg-raise-2' : ''}`}
+                        onClick={() => setExploreMode('manual')}
+                      >
+                        {t('review.manualExplore')}
+                      </button>
+                      <button
+                        className={`btn btn-ghost px-2 ${exploreMode === 'engine' ? 'bg-raise-2' : ''}`}
+                        onClick={() => {
+                          setExploreMode('engine')
+                          if (engineAuto && fen.split(' ')[1] === engineColor && !engineThinking) {
+                            const gen = ++exploreGen.current
+                            void executeEngineReply(fen, variationTree, gen)
+                          }
+                        }}
+                      >
+                        {t('review.engineOpponent')}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {explorationEnabled && exploreMode === 'engine' && (
+                  <EngineOpponentControls
+                    userColor={userPlayColor}
+                    onUserColorChange={(nextUserColor) => {
+                      setUserPlayColor(nextUserColor)
+                      const nextEngineColor = nextUserColor === 'w' ? 'b' : 'w'
+                      if (engineAuto && fen.split(' ')[1] === nextEngineColor && !engineThinking) {
+                        const gen = ++exploreGen.current
+                        void executeEngineReply(fen, variationTree, gen)
+                      }
+                    }}
+                    difficulty={engineDifficulty}
+                    onDifficultyChange={setEngineDifficulty}
+                    engineAuto={engineAuto}
+                    onEngineAutoChange={(auto) => {
+                      setEngineAuto(auto)
+                      if (auto && fen.split(' ')[1] === engineColor && !engineThinking) {
+                        const gen = ++exploreGen.current
+                        void executeEngineReply(fen, variationTree, gen)
+                      }
+                    }}
+                    canReplyNow={fen.split(' ')[1] === engineColor && !new Chess(fen).isGameOver()}
+                    engineThinking={engineThinking}
+                    onTriggerEngineReply={() => {
+                      const gen = ++exploreGen.current
+                      void executeEngineReply(fen, variationTree, gen)
+                    }}
+                  />
+                )}
+                {explorationEnabled && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      className="btn btn-ghost px-2"
+                      onClick={() => syncVariationView(undoVariation(variationTree))}
+                      disabled={variationTree.activeNodeId === 'main' || activeVarCursor <= 0}
+                    >
+                      {t('review.undo')}
+                    </button>
+                    <button
+                      className="btn btn-ghost px-2"
+                      onClick={() => syncVariationView(redoVariation(variationTree))}
+                      disabled={variationTree.activeNodeId === 'main' || !activeVarNode || activeVarCursor >= activeVarNode.moves.length}
+                    >
+                      {t('review.redo')}
+                    </button>
+                    <button
+                      className="btn btn-ghost px-2"
+                      onClick={() => {
+                        syncVariationView({ ...variationTree, activeNodeId: 'main', cursor: { ...variationTree.cursor, main: ply } })
+                      }}
+                    >
+                      {t('review.returnMain')}
+                    </button>
+                  </div>
+                )}
+              </div>
+              {explorationEnabled && (
+                <div className="lg:max-h-[420px] lg:overflow-y-auto">
+                  <VariationTreePanel
+                    tree={variationTree}
+                    onSwitch={(nodeId) => syncVariationView({ ...variationTree, activeNodeId: nodeId })}
+                    onSelectCursor={(nodeId, cur) => syncVariationView(setVariationCursor(variationTree, nodeId, cur))}
+                    onRename={(nodeId, name) => setVariationTree((tree) => renameVariation(tree, nodeId, name))}
+                    onDelete={(nodeId) => syncVariationView(deleteVariation(variationTree, nodeId))}
+                    onSave={() => void saveVariationsNow()}
+                    onExportPgn={exportPgn}
+                  />
+                  {explorationComparison && (
+                    <AlternativeComparisonPanel comparison={explorationComparison} describeWhy={describeWhy} />
+                  )}
+                  <InteractiveCoachingPanel
+                    busy={coachBusy}
+                    response={coachResponse}
+                    onAskTopic={(topic) => void handleAskCoaching(topic)}
+                    onAskQuestion={(q) => void handleAskCoaching(detectCoachingTopic(q), q)}
+                    onApplySuggestedMove={handleApplySuggestedMove}
+                  />
+                </div>
+              )}
               {!variation && !retry && (
                 <EngineLines
-                  fen={parsed.fens[ply]}
+                  fen={engineLinesBaseFen}
                   lines={positionLines}
-                  missing={!review.lines}
+                  missing={!review.lines && !activeVarMove}
                   picked={lineArrow}
                   step={lineStep}
                   onPick={(i) => {
@@ -422,8 +1140,11 @@ export default function Review() {
                     className="btn btn-ghost btn-icon ml-auto"
                     aria-label={t('review.prevKey')}
                     title={t('review.prevKey')}
-                    disabled={!keyMoments.some((m) => m.ply < ply)}
-                    onClick={() => goto([...keyMoments].reverse().find((m) => m.ply < ply)!.ply)}
+                    disabled={previousKeyMomentPly(keyMoments, ply) === null}
+                    onClick={() => {
+                      const target = previousKeyMomentPly(keyMoments, ply)
+                      if (target !== null) goto(target)
+                    }}
                   >
                     <CaretLeft size={18} weight="bold" />
                   </button>
@@ -431,8 +1152,11 @@ export default function Review() {
                     className="btn btn-ghost btn-icon"
                     aria-label={t('review.nextKey')}
                     title={t('review.nextKey')}
-                    disabled={!keyMoments.some((m) => m.ply > ply)}
-                    onClick={() => goto(keyMoments.find((m) => m.ply > ply)!.ply)}
+                    disabled={nextKeyMomentPly(keyMoments, ply) === null}
+                    onClick={() => {
+                      const target = nextKeyMomentPly(keyMoments, ply)
+                      if (target !== null) goto(target)
+                    }}
                   >
                     <CaretRight size={18} weight="bold" />
                   </button>
@@ -520,7 +1244,7 @@ function NavBtn({ children, onClick, label }: { children: React.ReactNode; onCli
   )
 }
 
-function Analyzing({ progress, failed }: { progress: { done: number; total: number } | null; failed: boolean }) {
+function Analyzing({ progress, failed, onCancel }: { progress: { done: number; total: number } | null; failed: boolean; onCancel: () => void }) {
   const { t } = useTranslation()
   if (failed) {
     return (
@@ -545,6 +1269,7 @@ function Analyzing({ progress, failed }: { progress: { done: number; total: numb
       {progress && (
         <div className="tabular text-[13px] text-fg-3">{t('review.progress', { n: progress.done, total: progress.total })}</div>
       )}
+      <button className="btn" onClick={onCancel}>{t('common.cancel')}</button>
     </div>
   )
 }
@@ -555,6 +1280,7 @@ function Summary({
   blackName,
   moves,
   accuracy,
+  phaseAccuracy,
   userColor,
   onStart,
   curve,
@@ -577,6 +1303,7 @@ function Summary({
   blackName: string
   moves: MoveReview[]
   accuracy: { white: number; black: number }
+  phaseAccuracy?: Record<'opening' | 'middlegame' | 'endgame', PhaseAccuracy>
   userColor?: 'w' | 'b'
   onStart: () => void
   curve: number[]
@@ -607,6 +1334,21 @@ function Summary({
         </span>
       </div>
 
+      {phaseAccuracy && (
+        <div className="mt-3 grid grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1 border-t border-line pt-3">
+          {(['opening', 'middlegame', 'endgame'] as const).map((phase) => {
+            const value = phaseAccuracy[phase]
+            return value.moves > 0 ? (
+              [
+                <span key={`${phase}-label`} className="text-[13px] font-semibold text-fg-3">{t(`review.phase.${phase}`)} <span className="tabular">({value.moves})</span></span>,
+                <span key={`${phase}-white`} className="tabular w-[76px] text-center text-[13px] font-bold">{fmtDecimal(value.white)}</span>,
+                <span key={`${phase}-black`} className="tabular w-[76px] text-center text-[13px] font-bold">{fmtDecimal(value.black)}</span>,
+              ]
+            ) : null
+          })}
+        </div>
+      )}
+
       <div className="mt-3 grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 gap-y-1">
         {QUALITY_ORDER.map((q) => (
           <QualityRow key={q} q={q} w={w[q]} b={b[q]} />
@@ -623,6 +1365,11 @@ function Summary({
       {game.opening && (
         <p className="mt-3 text-[13px] text-fg-3">
           {t('review.opening')}: <span className="text-fg-2">{game.opening}</span>
+        </p>
+      )}
+      {game.result !== '*' && (
+        <p className="mt-1 text-[13px] text-fg-3">
+          {t('review.result')}: <span className="tabular font-bold text-fg-2">{game.result.replace('1/2-1/2', '½-½')}</span>
         </p>
       )}
       {keyMoments.length > 0 && (
@@ -684,6 +1431,8 @@ function QualityRow({ q, w, b }: { q: Quality; w: number; b: number }) {
 
 function Coach({
   move,
+  fen,
+  principalVariation,
   why,
   retry,
   variation,
@@ -691,6 +1440,8 @@ function Coach({
   onRetry,
 }: {
   move?: MoveReview
+  fen: string
+  principalVariation: string[]
   why: Explanation | null
   retry: null | 'waiting' | 'wrong' | 'right'
   variation: boolean
@@ -698,6 +1449,13 @@ function Coach({
   onRetry?: () => void
 }) {
   const { t, i18n } = useTranslation()
+  const ollamaEnabled = useSettings((s) => s.ollamaEnabled)
+  const ollamaUrl = useSettings((s) => s.ollamaUrl)
+  const ollamaModel = useSettings((s) => s.ollamaModel)
+  const coachingDifficulty = useSettings((s) => s.coachingDifficulty)
+  const [question, setQuestion] = useState('')
+  const [llmAnswer, setLlmAnswer] = useState('')
+  const [llmBusy, setLlmBusy] = useState(false)
   if (!move)
     return (
       <div className="border-b border-line p-4 text-fg-2">
@@ -714,6 +1472,34 @@ function Coach({
           : t(`review.explain.${move.quality}`, { san: move.san })
   const whyText = why && !retry ? describeWhy(why, t, i18n.language) : null
   const showBestLine = !retry && move.bestSan && !['best', 'book', 'forced', 'brilliant', 'great'].includes(move.quality)
+  const askCoach = async () => {
+    if (!ollamaEnabled || !question.trim() || llmBusy) return
+    setLlmBusy(true)
+    setLlmAnswer('')
+    try {
+      const chess = new Chess(fen)
+      const legalMoves = chess.moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? ''))
+      const answer = await askOllama(ollamaUrl, ollamaModel, {
+        fen,
+        sideToMove: fen.split(' ')[1] === 'b' ? 'b' : 'w',
+        actualMove: move.uci,
+        bestMove: move.bestUci,
+        bestSan: move.bestSan,
+        score: formatScore(move.scoreAfter),
+        principalVariation,
+        legalMoves,
+        rating: null,
+        difficulty: coachingDifficulty,
+        deterministicExplanation: [text, whyText, move.bestSan ? `${t('review.bestWas', { san: move.bestSan })}` : ''].filter(Boolean).join(' '),
+        question: question.trim(),
+      })
+      setLlmAnswer(answer.message)
+    } catch {
+      setLlmAnswer(t('review.ollamaUnavailable'))
+    } finally {
+      setLlmBusy(false)
+    }
+  }
   return (
     <div key={move.ply + (retry ?? '')} className="enter border-b border-line p-4">
       <div className="flex items-start gap-3">
@@ -722,6 +1508,14 @@ function Coach({
           <p className="text-[16px] font-bold leading-snug" style={{ color: retry ? undefined : qualityColor(move.quality) }}>
             {text}
           </p>
+          {move.evidence?.provisional && (
+            <p className="mt-1 text-[12px] font-bold text-warning">{t('review.provisional')}</p>
+          )}
+          {retry === null && move.evidence && move.loss >= 0.5 && (
+            <p className="mt-1 tabular text-[12px] text-fg-3">
+              {t('review.winLoss', { value: move.loss.toFixed(1) })}
+            </p>
+          )}
           {whyText && <p className="mt-0.5 text-[14px] text-fg">{whyText}</p>}
           {showBestLine && <p className="mt-0.5 text-[14px] text-fg-2">{t('review.bestWas', { san: move.bestSan })}</p>}
         </div>
@@ -737,6 +1531,22 @@ function Coach({
               <ArrowCounterClockwise size={18} weight="bold" /> {t('review.retry')}
             </button>
           )}
+        </div>
+      )}
+      {ollamaEnabled && (
+        <div className="mt-3 grid gap-2 border-t border-line pt-3">
+          <label className="text-[13px] font-bold text-fg-3" htmlFor={`coach-question-${move.ply}`}>{t('review.askCoach')}</label>
+          <textarea
+            id={`coach-question-${move.ply}`}
+            className="field min-h-20 resize-y"
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            placeholder={t('review.askCoachPlaceholder')}
+          />
+          <button className="btn" disabled={!question.trim() || llmBusy} onClick={() => void askCoach()}>
+            {llmBusy ? t('review.coaching') : t('review.askOllama')}
+          </button>
+          {llmAnswer && <p className="rounded-md bg-panel-2 p-3 text-[14px] leading-relaxed">{llmAnswer}</p>}
         </div>
       )}
     </div>
@@ -851,5 +1661,13 @@ function describeWhy(why: Explanation, t: TFunction, lang: string): string {
       return t('review.why.trapped', { san: why.san, piece: on(why.piece) })
     case 'losingTrade':
       return t('review.why.losingTrade')
+    case 'doubledPawn':
+      return t('review.why.doubledPawn', { square: why.square })
+    case 'isolatedPawn':
+      return t('review.why.isolatedPawn', { square: why.square })
+    case 'openFile':
+      return t('review.why.openFile', { file: why.file })
+    case 'undeveloped':
+      return t('review.why.undeveloped', { piece: on(why), square: why.square })
   }
 }

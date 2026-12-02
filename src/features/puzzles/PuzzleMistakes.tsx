@@ -82,9 +82,11 @@ export default function PuzzleMistakes() {
             <StatusBlock status={pz.status} color={pz.solverColor} />
           </div>
           {puzzle && (
-            <p className="px-4 pb-3 text-[14px] text-fg-2">
-              {t('puzzles.mistakeContext', { opponent: puzzle.opponent, san: puzzle.san, quality: t(`review.q.${puzzle.quality}`).toLocaleLowerCase() })}
-            </p>
+            <div className="grid gap-2 px-4 pb-3 text-[14px] text-fg-2">
+              <p>{t('puzzles.mistakeContext', { opponent: puzzle.opponent, san: puzzle.san, quality: t(`review.q.${puzzle.quality}`).toLocaleLowerCase() })}</p>
+              {done && <p className="rounded-md bg-panel-2 p-2 text-fg">{puzzle.explanation}</p>}
+              {!done && <p className="text-[13px] text-fg-3">{puzzle.hint}</p>}
+            </div>
           )}
           <div className="grid grid-cols-2 gap-2 border-t border-line p-3">
             {done ? (

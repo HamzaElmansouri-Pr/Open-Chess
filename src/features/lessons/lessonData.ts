@@ -431,6 +431,40 @@ export const LESSONS: Lesson[] = [
       },
     ],
   },
+  {
+    id: 'bishop-endgame',
+    category: 'endgames',
+    title: { es: 'Finales de alfiles', en: 'Bishop endgames' },
+    intro: {
+      es: 'Los alfiles controlan largas diagonales. Coloca el rey activo, evita peones débiles y reconoce si tu alfil y el rival tienen el mismo color o colores opuestos.',
+      en: 'Bishops control long diagonals. Keep your king active, avoid weak pawns and distinguish same-colored-bishop positions from opposite-colored-bishop draws.',
+    },
+    steps: [
+      {
+        kind: 'practice',
+        fen: '8/8/8/3k4/8/3B4/3p4/3K4 w - - 0 1',
+        text: { es: 'Mantén el rey activo y transforma la ventaja sin dejar escapar al rey negro.', en: 'Keep the king active and convert the advantage without releasing the black king.' },
+        goal: 'promote',
+      },
+    ],
+  },
+  {
+    id: 'knight-endgame',
+    category: 'endgames',
+    title: { es: 'Finales de caballos', en: 'Knight endgames' },
+    intro: {
+      es: 'Los caballos son lentos para cruzar el tablero y fuertes en posiciones cerradas. Actividad y peones pasados bien apoyados importan más que perseguir al rey.',
+      en: 'Knights are slower across the board and strong in closed positions. Activity and well-supported passed pawns matter more than chasing the king.',
+    },
+    steps: [
+      {
+        kind: 'practice',
+        fen: '8/8/8/3k4/8/3N4/4P3/4K3 w - - 0 1',
+        text: { es: 'Apoya el peón pasado con el rey y el caballo antes de avanzar.', en: 'Support the passed pawn with the king and knight before advancing.' },
+        goal: 'promote',
+      },
+    ],
+  },
 ]
 
 export const CATEGORIES: Lesson['category'][] = ['basics', 'checkmates', 'tactics', 'endgames']

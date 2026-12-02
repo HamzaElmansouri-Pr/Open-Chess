@@ -21,11 +21,26 @@ export class NotFoundError extends Error {}
 export class RateLimitError extends Error {}
 
 async function get(url: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(url, init)
-  if (res.status === 404) throw new NotFoundError()
-  if (res.status === 429) throw new RateLimitError()
-  if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`)
-  return res
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await fetch(url, init)
+    if (res.status === 404) throw new NotFoundError()
+    if (res.status === 429) {
+      if (attempt === 3) throw new RateLimitError()
+      await retryDelay(attempt, 1200)
+      continue
+    }
+    if (res.status >= 500 && attempt < 3) {
+      await retryDelay(attempt, 500)
+      continue
+    }
+    if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`)
+    return res
+  }
+  throw new Error('request failed')
+}
+
+async function retryDelay(attempt: number, baseMs: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, baseMs * 2 ** attempt))
 }
 
 /** Monthly archive URLs for a chess.com user, newest first. */
@@ -322,6 +337,8 @@ export interface PgnImportOptions {
 
 /** games per write and between yields to the browser, so a big file doesn't freeze the page */
 const PGN_CHUNK = 50
+export const MAX_PGN_BYTES = 10 * 1024 * 1024
+export class PgnTooLargeError extends Error {}
 
 /**
  * Stores every valid game of a PGN file, keeping its text as written (variations,
@@ -329,6 +346,7 @@ const PGN_CHUNK = 50
  * (`existing` counts them); `failed` counts unreadable ones.
  */
 export async function importPgnText(text: string, opts: PgnImportOptions = {}): Promise<{ rows: GameRow[]; existing: number; failed: number }> {
+  if (new TextEncoder().encode(text).byteLength > MAX_PGN_BYTES) throw new PgnTooLargeError()
   const out: GameRow[] = []
   let failed = 0
   let existingCount = 0
