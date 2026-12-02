@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.10.0](https://github.com/HamzaElmansouri-Pr/Open-Chess/compare/v0.9.1...v0.10.0) (2026-12-02)
+
+
+### Features
+
+* A league of generated rivals with a rating of its own ([#48](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/48)) ([4a792c2](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/4a792c24b6aeee74ce1eb6ecee7de29c7b7f3d1c))
+* A new tactics lesson teaches pins ([#30](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/30)) ([54ae5a3](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/54ae5a3017a58071951cee0f14120b2fa97f6dad))
+* add complete Polish localization ([#52](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/52)) ([b6e5815](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/b6e58159571022e74b7978700a96f17a72918fc5))
+* Chess variants against their own engine: mini boards, special pieces, uneven armies and other rules ([#55](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/55)) ([e6ef125](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/e6ef125075b458de1010c573d2eb27f348df9a30))
+* ChessLab coaching, what-if analysis, endgames and profile analytics ([94532c2](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/94532c28998614777451597e18e8c70383441fe5))
+* Clone bots play like any player, from their own games ([#38](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/38)) ([f0c12c8](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/f0c12c8dc4e1d0c40aa95f62fc4f53a726029392))
+* Exported videos show where to get the app ([#43](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/43)) ([961e373](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/961e373ccd73eda7480b725a28577b7cbf902922))
+* Four endgame lessons teach the opposition, the square, Lucena and Philidor ([#35](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/35)) ([ffdfe8d](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/ffdfe8d1907b2897304131a0b326687022dd2d03))
+* Game review explains forks, pins, trapped pieces and back-rank mates ([#34](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/34)) ([646c264](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/646c2646c6aaf57ca0b99b55a1cb0b6707899d57))
+* Reviewed games export as a vertical video ([#39](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/39)) ([7d8d0bf](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/7d8d0bf3023b49f3c6ba19b18a4e19360e6eca20))
+* Several moves can be premoved while the bot thinks ([#46](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/46)) ([eccc237](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/eccc237a31db990abb0b396455056c25750d90d0))
+* Shared links show a preview, and the app links to its source code ([#40](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/40)) ([bcfcd47](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/bcfcd4704f27b7edbf2c22e076f5da9a2360e534))
+* Some bots have a playing style: aggressive, solid, simplifier or tricky ([#47](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/47)) ([9acffbd](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/9acffbd351976d0dd883c12adf16c5f1212885ae))
+* Three new challenges: Mirrorfish, Panicfish and Grudgefish ([#36](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/36)) ([9388249](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/938824932418f4a18a81934c86cbd6392a7e3f43))
+* Your weak spots: a profile of your mistakes and a weekly puzzle plan ([#37](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/37)) ([5ec2d2f](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/5ec2d2f82093cba661e23744383c3b05daff075c))
+
+
+### Bug fixes
+
+* A saved game is never replaced without asking, pages open at the top, and smaller fixes while playing ([#56](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/56)) ([e4beb54](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/e4beb542b1b8b067a8afb34e4378de8b6dc74b71))
+* Bot speech no longer covers the board and the play screen fits without scrolling ([#32](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/32)) ([dd10071](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/dd100719f3f5fccfe484cdd9521ea47aa871631f))
+* Reviews survive a clone being built, rare puzzle themes are found at any rating, and PGN imports read more dates and files ([#57](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/57)) ([576b8a8](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/576b8a890163ece824fe3876a82d705461dca762))
+* Variants look like the rest of the app: you pick one of the usual bots by its rating and promote on the board ([#58](https://github.com/HamzaElmansouri-Pr/Open-Chess/issues/58)) ([208fafa](https://github.com/HamzaElmansouri-Pr/Open-Chess/commit/208fafaf4a3ede9488adb816b5571764311e7ae1))
+
 ## [0.9.1](https://github.com/jupiutrera/open-chess/compare/v0.9.0...v0.9.1) (2026-11-16)
 
 
